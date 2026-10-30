@@ -1,0 +1,6 @@
+node_modules/
+*.tgz
+*.companion-orig
+__pycache__/
+*.pyc
+.DS_Store

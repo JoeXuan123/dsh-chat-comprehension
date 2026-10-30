@@ -1,0 +1,79 @@
+{
+  "name": "dsh-chat-comprehension",
+  "version": "0.2.0",
+  "private": false,
+  "type": "module",
+  "description": "DeepSeek Harness 聊天理解/陪伴套件：局部人格 + QQ 联动 + 专属记忆 + B站值班 + 表情包 + 文字转语音，一个入口。",
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "companion",
+    "bilibili",
+    "qq",
+    "memory",
+    "persona"
+  ],
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "NOTICE.md"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1",
+    "react": "^18.3.1",
+    "dsh-agent-md": "*",
+    "dsh-bili-scroll": "*",
+    "dsh-world": "*",
+    "@tencent-connect/dsh-qqbot": "*",
+    "dsh-meme": "*",
+    "dsh-video-storyboard": "*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "license": "MIT",
+  "peerDependenciesMeta": {
+    "dsh-agent-md": {
+      "optional": true
+    },
+    "dsh-bili-scroll": {
+      "optional": true
+    },
+    "dsh-world": {
+      "optional": true
+    },
+    "@tencent-connect/dsh-qqbot": {
+      "optional": true
+    },
+    "dsh-meme": {
+      "optional": true
+    },
+    "dsh-video-storyboard": {
+      "optional": true
+    }
+  },
+  "optionalDependencies": {
+    "silk-wasm": "^3.7.1"
+  }
+}

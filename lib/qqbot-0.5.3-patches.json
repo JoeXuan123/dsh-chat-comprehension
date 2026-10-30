@@ -1,0 +1,76 @@
+{
+ "version": 2,
+ "qqbot": "0.5.3",
+ "files": [
+  {
+   "file": "gateway/bootstrap.js",
+   "v1Markers": [
+    "companionQq",
+    "stripForTts",
+    "botReady"
+   ],
+   "steps": [
+    {
+     "group": "v1",
+     "old": "import { QQBot } from '@tencent-connect/qqbot-nodejs';",
+     "new": "import { QQBot } from '@tencent-connect/qqbot-nodejs';\nimport { unlinkSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';"
+    },
+    {
+     "group": "v1",
+     "old": "    logger.info(`QQBot SDK initialized (UA: ${userAgent})`);",
+     "new": "    logger.info(`QQBot SDK initialized (UA: ${userAgent})`);\n    /** companionQq / 语音回复用：SDK 是否 ready。 */\n    let botReady = false;\n    // 语音回复需要拿到完整文本再合成；关掉流式，避免把半句话先 TTS 出去。\n    config.streaming = false;"
+    },
+    {
+     "group": "v1",
+     "old": "    bot.on('error', (err) => {\n        logger.error(`bot error: ${err instanceof Error ? err.message : String(err)}`);\n    });",
+     "new": "    bot.on('error', (err) => {\n        botReady = false;\n        logger.error(`bot error: ${err instanceof Error ? err.message : String(err)}`);\n    });"
+    },
+    {
+     "group": "v1",
+     "old": "            else {\n                logger.error(`Bot disconnected permanently (${detail}), giving up`);\n            }",
+     "new": "            else {\n                botReady = false;\n                logger.error(`Bot disconnected permanently (${detail}), giving up`);\n            }"
+    },
+    {
+     "group": "v1",
+     "old": "    bot.on('ready', () => {\n        console.log(`[im-qqbot] Bot ready! appId=${config.appId}`);\n    });",
+     "new": "    bot.on('ready', () => {\n        botReady = true;\n        console.log(`[im-qqbot] Bot ready! appId=${config.appId}`);\n    });"
+    },
+    {
+     "group": "v1",
+     "old": "    const sender = {\n        sendMarkdown: (target, content, opts) => sendResolvedMarkdown(bot, resolveReplyTarget(target, replyLimiter, true), content, opts),\n        openStream: (target) => bot.openStream({\n            target: {\n                scope: target.scope,\n                targetId: target.targetId,\n                msgId: target.msgId,\n            },\n        }),\n    };",
+     "new": "    const sender = {\n        sendMarkdown: (target, content, opts) => sendResolvedMarkdown(bot, resolveReplyTarget(target, replyLimiter, true), content, opts),\n        openStream: (target) => bot.openStream({\n            target: {\n                scope: target.scope,\n                targetId: target.targetId,\n                msgId: target.msgId,\n            },\n        }),\n    };\n    // ── 语音回复：companionTts 在时，assistant 的 Markdown 先合成语音再发，不再发文字 ──\n    const stripForTts = (content) => String(content || '')\n        .replace(/```[\\s\\S]*?```/g, ' ')\n        .replace(/`([^`]*)`/g, '$1')\n        .replace(/\\*\\*([^*]+)\\*\\*/g, '$1')\n        .replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, '$1')\n        .replace(/https?:\\/\\/\\S+/g, ' ')\n        .replace(/（[^）]*）/g, ' ')\n        .replace(/\\([^)]*\\)/g, ' ')\n        .replace(/[“”「」]/g, '')\n        .replace(/[#>*_~]/g, ' ')\n        .replace(/\\s+/g, ' ')\n        .trim();\n    const isSystemNotice = (content) => /^[\\s]*(⚠️|❌|✅|🛠️|📎|📷|🧾)/.test(String(content || ''));\n    const originalSendMarkdown = sender.sendMarkdown;\n    sender.sendMarkdown = async (target, content, opts) => {\n        if (!(opts && opts.keyboard) && !isSystemNotice(content)) {\n            let tts = null;\n            let ttsStatus = null;\n            try {\n                tts = ctx.get('companionTts');\n                if (tts && typeof tts.status === 'function') ttsStatus = tts.status();\n            } catch { tts = null; ttsStatus = null; }\n            if (tts && typeof tts.synthesize === 'function' && ttsStatus && ttsStatus.enabled) {\n                const speakable = stripForTts(content);\n                if (speakable !== '') {\n                    try {\n                        const result = await tts.synthesize(speakable);\n                        if (!result || !result.buffer || result.buffer.length === 0) throw new Error('TTS 没有返回音频');\n                        const file = join(tmpdir(), 'dsh-qqbot-tts-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.wav');\n                        writeFileSync(file, result.buffer);\n                        try {\n                            await bot.sendVoice(resolveReplyTarget(target, replyLimiter, false), { localPath: file });\n                        } finally {\n                            try { unlinkSync(file); } catch { /* ignore */ }\n                        }\n                        return;\n                    } catch (error) {\n                        const message = error instanceof Error ? error.message : String(error);\n                        if (error && error.code === 'tts-config') {\n                            logger.error(`im-qqbot: TTS config error: ${message}`);\n                            await originalSendMarkdown(target, '⚠️ 语音配置错误：' + message, opts);\n                            return;\n                        }\n                        logger.warn(`im-qqbot: TTS voice failed, fallback to text: ${message}`);\n                        await originalSendMarkdown(target, content, opts);\n                        return;\n                    }\n                }\n            }\n        }\n        return originalSendMarkdown(target, content, opts);\n    };"
+    },
+    {
+     "group": "v1",
+     "old": "    // 交付物投递：present 声明的文件在轮末发送到当前会话（outbound 路由触发）\n    const deliverablesDeliverer = new DeliverablesDeliverer(sender, mediaSender, config, logger);",
+     "new": "    // ── companionQq 服务：dsh-meme 等插件经它把图/语音发到 QQ ──\n    const latestReplyTarget = () => {\n        let best = null;\n        for (const record of manager.sessions.values()) {\n            if (!record || !record.replyTarget) continue;\n            if (!best || Number(record.lastActivity || 0) > Number(best.lastActivity || 0)) best = record;\n        }\n        return best ? best.replyTarget : null;\n    };\n    if (typeof ctx.provide === 'function') {\n        try {\n            const disposeCompanionQq = ctx.provide('companionQq', {\n                isOnline: () => botReady,\n                get lastChatTarget() { return latestReplyTarget(); },\n                async sendImage(path, caption) {\n                    if (!botReady) throw new Error('QQ 通道未就绪');\n                    const target = latestReplyTarget();\n                    if (!target) throw new Error('还没有 QQ 聊天目标');\n                    return bot.sendImage(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) }, caption ? { content: String(caption) } : undefined);\n                },\n                async sendVoice(path) {\n                    if (!botReady) throw new Error('QQ 通道未就绪');\n                    const target = latestReplyTarget();\n                    if (!target) throw new Error('还没有 QQ 聊天目标');\n                    return bot.sendVoice(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) });\n                },\n            });\n            try { ctx.emit('companionQq/available'); } catch { /* no event bus */ }\n            ctx.effect(() => () => { try { if (typeof disposeCompanionQq === 'function') disposeCompanionQq(); } catch { /* ignore */ } }, 'im-qqbot.companionQq');\n            logger.info('im-qqbot: companionQq 服务已提供（dsh-meme / 语音）');\n        } catch (err) {\n            logger.warn(`im-qqbot: companionQq 服务注册失败: ${err instanceof Error ? err.message : String(err)}`);\n        }\n    }\n    // 交付物投递：present 声明的文件在轮末发送到当前会话（outbound 路由触发）\n    const deliverablesDeliverer = new DeliverablesDeliverer(sender, mediaSender, config, logger);"
+    },
+    {
+     "group": "v2",
+     "old": "const file = join(tmpdir(), 'dsh-qqbot-tts-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.wav');",
+     "new": "const file = join(tmpdir(), 'dsh-qqbot-tts-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.' + (result.ext === 'silk' || result.ext === 'mp3' ? result.ext : 'wav')); // companion-patch:v2 silk"
+    },
+    {
+     "group": "v2",
+     "old": "    setupMiddlewares(bot, config, manager, logger);",
+     "new": "    setupMiddlewares(bot, config, manager, logger, ctx); // companion-patch:v2 cards"
+    }
+   ]
+  },
+  {
+   "file": "gateway/middleware-setup.js",
+   "steps": [
+    {
+     "group": "v2",
+     "old": "export function setupMiddlewares(bot, config, manager, logger) {",
+     "new": "export function setupMiddlewares(bot, config, manager, logger, ctx) { // companion-patch:v2 cards"
+    },
+    {
+     "group": "v2",
+     "old": "    // 4. 群历史缓冲",
+     "new": "    // companion-patch:v2 cards —— QQ 小程序卡片（B站 分享等）补上视频链接。\n    // 放在访问控制之后：被拦下的消息不会走到这里，也就不会替陌生人去解短链。\n    bot.use(async (mCtx, next) => {\n        try {\n            const cards = ctx && typeof ctx.get === 'function' ? ctx.get('companionCards') : null;\n            const msg = mCtx.message;\n            if (cards && typeof cards.expand === 'function' && msg) {\n                const extra = await cards.expand(msg);\n                if (typeof extra === 'string' && extra.trim() !== '') {\n                    msg.content = (msg.content ? String(msg.content) + '\\n' : '') + extra;\n                }\n            }\n        }\n        catch (err) {\n            logger.warn(`im-qqbot: companion card expand failed: ${err instanceof Error ? err.message : String(err)}`);\n        }\n        await next();\n    });\n    // 4. 群历史缓冲"
+    }
+   ]
+  }
+ ]
+}
