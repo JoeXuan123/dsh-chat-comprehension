@@ -2677,6 +2677,21 @@ function reportMeta() {
     return { ok: true, started: true, log: installLogFile, hint: '正在后台装依赖 —— 进度就显示在下面（走国内镜像，通常几十秒到一两分钟）' }
   }
 
+  // ── 给聚合层（dsh-chat-comprehension）用的 venv 安装入口 ──
+  // 新电脑上 B站 venv 不会自己出现；聚合层挂载本引擎后会调用这里自动建。
+  if (typeof ctx.provide === 'function') {
+    try {
+      ctx.provide('biliVenvSetup', {
+        venvReady: () => venvReadyNow(),
+        installing: () => installing,
+        log: installLogFile,
+        runInstall,
+      })
+    } catch (e) {
+      log('biliVenvSetup 服务注册失败：' + String((e && e.message) || e))
+    }
+  }
+
   /** 「测一下」：真跑一次查询再下结论（判据落在载荷上，不看自报） */
   const checkUp = async () => {
     const out = { ok: false, steps: [] }

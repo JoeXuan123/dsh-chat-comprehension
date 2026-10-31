@@ -688,6 +688,16 @@ window.__ModuleLoader__.load({
         await checkDoctor()
       }), [runBusy, checkDoctor, say])
 
+      const setupBili = useCallback(() => runBusy('bili-setup', async () => {
+        try {
+          const r = await post(CC + '/bili/setup', {})
+          if (r && r.ok) say(r.busy ? 'B站 环境正在装（后台），看 B站 页日志' : 'B站 环境开始配置（后台）', 'ok')
+          else say('配置失败：' + String((r && (r.error || r.hint)) || '看 B站 日志').slice(-400), 'err')
+        } catch (error) { say('配置失败：' + errText(error), 'err') }
+        await checkDoctor()
+        await load()
+      }), [runBusy, checkDoctor, load, say])
+
       const repairEngines = useCallback(() => runBusy('engines-repair', async () => {
         try {
           const r = await post(CC + '/engines/repair', {})
@@ -1666,6 +1676,7 @@ window.__ModuleLoader__.load({
                 (doctor.checks || []).some((c) => c.id === 'yt-dlp' && !c.ok) ? h(Btn, { icon: 'save', disabled: busy.ytdlp, onClick: installYtdlp }, busy.ytdlp ? '安装 yt-dlp 中…' : '安装 yt-dlp') : null,
                 h(Btn, { icon: 'link', disabled: busy['doctor-patch'] || busy['doctor-check'], onClick: patchQqbot }, busy['doctor-patch'] ? '打补丁中…' : '打 QQ 网关补丁'),
                 h(Btn, { icon: 'refresh', disabled: busy['engines-repair'] || busy['doctor-check'], onClick: repairEngines }, busy['engines-repair'] ? '重新挂载中…' : '一键修复内置引擎'),
+                h(Btn, { icon: 'save', disabled: busy['bili-setup'] || busy['doctor-check'], onClick: setupBili }, busy['bili-setup'] ? '配置 B站 环境中…' : '配置 B站 环境'),
                 h('span', { className: 'dc-note' }, '装进上面那个 Python；打补丁只改 QQ 网关，重启后生效。'))),
             h(Card, { title: '引擎 / 插件', sub: '引擎已内置；QQ 网关单独装；原生依赖看「环境」' },
               h('div', { className: 'dc-list' },
