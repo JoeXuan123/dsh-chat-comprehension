@@ -688,6 +688,16 @@ window.__ModuleLoader__.load({
         await checkDoctor()
       }), [runBusy, checkDoctor, say])
 
+      const repairEngines = useCallback(() => runBusy('engines-repair', async () => {
+        try {
+          const r = await post(CC + '/engines/repair', {})
+          if (r && r.ok) say('内置引擎已重新挂载', 'ok')
+          else say('重新挂载失败：' + String((r && (r.error || r.detail)) || '看插件日志').slice(-400), 'err')
+        } catch (error) { say('重新挂载失败：' + errText(error), 'err') }
+        await checkDoctor()
+        await load()
+      }), [runBusy, checkDoctor, load, say])
+
       const patchQqbot = useCallback(() => runBusy('doctor-patch', async () => {
         try {
           const r = await post(CC + '/qqbot/patch', {})
@@ -713,7 +723,7 @@ window.__ModuleLoader__.load({
         return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
       }, [load])
 
-      useEffect(() => { loadTts() }, [loadTts])
+      useEffect(() => { loadTts(); loadMeme() }, [loadTts, loadMeme])
 
       // 只在这几个页签打开时才拉重数据（表情包索引、环境体检），平时不跑。
       useEffect(() => {
@@ -1178,6 +1188,16 @@ window.__ModuleLoader__.load({
       const ttsPresets = tts && Array.isArray(tts.presets) ? tts.presets : []
       const memSessions = memInfo && Array.isArray(memInfo.sessions) ? memInfo.sessions.length : 0
       const qqServiceOk = Boolean(mem && mem.qqService && mem.qqService.available)
+      const engineMountState = (id) => (mem && Array.isArray(mem.engines) ? mem.engines.find((e) => e && e.id === id) : null)
+      const engineRow = (id, label, loaded, loadedDetail, command) => {
+        const mount = engineMountState(id)
+        // 挂载成功就算“在运行”；页面自己的数据（meme/memeStatus 等）没拉到时，
+        // 只影响详情文案，不能因此把这一行标红。
+        if (mount && mount.mounted) return { id, label, ok: true, detail: loaded ? '已内置（随本插件）' : '已内置（随本插件）· 打开对应页后显示详情', command: '' }
+        if (mount && mount.installed) return { id, label, ok: true, detail: loaded ? '已单独安装' : '已单独安装 · 打开对应页后显示详情', command: '' }
+        if (mount && mount.error) return { id, label, ok: false, detail: '内置挂载失败：' + mount.error, command: '' }
+        return { id, label, ok: loaded, detail: loaded ? loadedDetail : '没加载', command }
+      }
       const loading = !loaded
 
       const statusChips = [
@@ -1645,15 +1665,16 @@ window.__ModuleLoader__.load({
                 h(Btn, { icon: 'save', kind: 'primary', disabled: busy['doctor-install'] || busy['doctor-check'] || busy['doctor-patch'], onClick: installDashscope }, busy['doctor-install'] ? '安装中（最多 3 分钟）…' : '安装 dashscope'),
                 (doctor.checks || []).some((c) => c.id === 'yt-dlp' && !c.ok) ? h(Btn, { icon: 'save', disabled: busy.ytdlp, onClick: installYtdlp }, busy.ytdlp ? '安装 yt-dlp 中…' : '安装 yt-dlp') : null,
                 h(Btn, { icon: 'link', disabled: busy['doctor-patch'] || busy['doctor-check'], onClick: patchQqbot }, busy['doctor-patch'] ? '打补丁中…' : '打 QQ 网关补丁'),
+                h(Btn, { icon: 'refresh', disabled: busy['engines-repair'] || busy['doctor-check'], onClick: repairEngines }, busy['engines-repair'] ? '重新挂载中…' : '一键修复内置引擎'),
                 h('span', { className: 'dc-note' }, '装进上面那个 Python；打补丁只改 QQ 网关，重启后生效。'))),
-            h(Card, { title: '引擎 / 插件', sub: '缺什么就装什么；装完刷新页面' },
+            h(Card, { title: '引擎 / 插件', sub: '引擎已内置；QQ 网关单独装；原生依赖看「环境」' },
               h('div', { className: 'dc-list' },
                 [
-                  { id: 'agent', label: 'dsh-agent-md · 局部人格 / QQ 绑定', ok: Boolean(agent), detail: agent ? '已加载' : '没加载', command: 'dsh plugin --profile web add dsh-agent-md' },
-                  { id: 'bili', label: 'dsh-bili-scroll · B站 值班', ok: Boolean(bili), detail: bili ? '已加载' : '没加载', command: 'dsh plugin --profile web add dsh-bili-scroll' },
-                  { id: 'world', label: 'dsh-world · QQ 专属记忆', ok: Boolean(world), detail: world ? '已加载' : '没加载', command: 'dsh plugin --profile web add dsh-world' },
-                  { id: 'meme', label: 'dsh-meme · 表情包', ok: Boolean(meme), detail: meme ? 'v' + (meme.pluginVersion || '?') : (memeStatus === 'idle' || memeStatus === 'loading' ? '打开「表情包」页后检测' : '没装/没加载'), command: 'dsh plugin --profile web add dsh-meme' },
-                  { id: 'storyboard', label: 'dsh-video-storyboard · 视频分镜（QQ 分享的 B站 视频）', ok: Boolean(videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed), detail: videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed ? 'v' + videoInfo.storyboard.version : (videoInfo ? '没装' : '打开「B站」页后检测'), command: 'dsh plugin --profile web add github:SAOS-3624/dsh-video-storyboard' },
+                  engineRow('agent-md', 'dsh-agent-md · 局部人格 / QQ 绑定', Boolean(agent), '已加载', ''),
+                  engineRow('bili-scroll', 'dsh-bili-scroll · B站 值班', Boolean(bili), '已加载', ''),
+                  engineRow('world', 'dsh-world · QQ 专属记忆', Boolean(world), '已加载', ''),
+                  engineRow('meme', 'dsh-meme · 表情包', Boolean(meme), meme ? 'v' + (meme.pluginVersion || '?') : (memeStatus === 'idle' || memeStatus === 'loading' ? '打开「表情包」页后检测' : '没装/没加载'), ''),
+                  { id: 'storyboard', label: 'dsh-video-storyboard · 视频分镜（QQ 分享的 B站 视频）', ok: Boolean(videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed), detail: videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed ? (videoInfo.storyboard.bundled ? '已内置 v' + videoInfo.storyboard.version : '已单独安装 v' + videoInfo.storyboard.version) : (videoInfo ? '没装' : '打开「B站」页后检测'), command: '' },
                   { id: 'qq', label: 'QQ 网关（companionQq）', ok: qqServiceOk, detail: mem && mem.qqService ? (mem.qqService.available ? '服务已提供' : '服务没提供') : '没检测到', command: 'dsh plugin --profile web add @tencent-connect/dsh-qqbot@latest' },
                   { id: 'qq-patch', label: 'QQ 网关补丁（companionQq / 语音）', ok: Boolean(mem && mem.qqbotPatch && mem.qqbotPatch.patched), detail: mem && mem.qqbotPatch ? (mem.qqbotPatch.patched ? '已打（' + (mem.qqbotPatch.version || '') + '）' : (mem.qqbotPatch.found ? (mem.qqbotPatch.error || '未打') : '没装 QQ 网关')) : '等待检测', command: '' },
                 ].map((c) => h('div', { key: c.id, className: 'dc-item' },
@@ -1661,8 +1682,8 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'dc-item-main' },
                     h('div', { className: 'dc-item-title' }, c.label),
                     h('div', { className: 'dc-item-sub' }, c.detail),
-                    c.ok ? null : h('code', { className: 'dc-code' }, c.command))))),
-              h('div', { className: 'dc-note', style: { marginTop: '10px' } }, '这个包只是薄薄一层界面/聚合层；引擎和表情包是独立插件，按上面命令装，不会把它们的图片/代码塞进这个包里。'))) : null,
+                    c.ok ? null : (c.command ? h('code', { className: 'dc-code' }, c.command) : null))))),
+              h('div', { className: 'dc-note', style: { marginTop: '10px' } }, '人格、B站、记忆、表情包、视频分镜的宿主核心已内置在本包 vendor/ 里；没单独安装时自动挂载，装了则直接用你的。QQ 网关仍单独安装，本包只自动打 companion 补丁。'))) : null,
 
           tab === 'about' ? h('div', { className: 'dc-grid two' },
             h(Card, { title: 'dsh-chat-comprehension', sub: '把几套东西收成一个入口' },

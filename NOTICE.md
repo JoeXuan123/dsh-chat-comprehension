@@ -18,3 +18,17 @@
 
 **不随 MIT 代码授权的内容**：角色人格/同人图（需自行确认角色与图片授权）、本地 TTS 下载的模型权重、
 `ffmpeg` / `yt-dlp` 等外部工具；它们不打包在本仓库/本 npm 包里。
+
+
+## 内置引擎（0.3.0 起，vendor/）
+
+为减少安装步骤，本包内置了以下引擎的宿主核心（host half）与运行资产；各引擎的客户端/设置页不再随包加载：
+
+- `dsh-agent-md` 0.2.0 — MIT
+- `dsh-bili-scroll` 2.2.2-local.1 — MIT（基于上游 dsh-bili-scroll，署名见其 LICENSE/NOTICE）
+- `dsh-world` 0.5.6-local.3 — MIT（基于上游 dsh-world）
+- `dsh-meme` 0.1.63 — MIT（基于 selfloom / dsh-meme）
+- `dsh-video-storyboard` 0.5.0 — MIT（基于上游 dsh-video-storyboard）
+
+各引擎的 LICENSE 文件保留在 `vendor/<包名>/LICENSE`。QQ 网关 `@tencent-connect/dsh-qqbot` 仍由用户单独安装，
+本包只提供自动补丁，不内置其代码。

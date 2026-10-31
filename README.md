@@ -4,7 +4,7 @@
 给 DeepSeek Harness 一个「一个入口」的陪伴层：**局部人格 + QQ 联动 + 专属记忆 + B站 值班**。
 左侧栏只有一个图标「陪伴」；设置弹层里不再出现三个插件各自那一页。
 
-> 当前是 **0.2.0**：界面与聚合层已经可用；三个引擎仍是独立安装（本机为本地 fork）。
+> 当前是 **0.3.0**：五个引擎的宿主核心全部内置在本包 `vendor/`；**只装这一个包**就有效果，不会再装/依赖别的引擎插件。QQ 网关仍单独安装（本包只自动打 companion 补丁）。
 > 发布到 npm 后，安装只需要一条：`dsh plugin --profile web add dsh-chat-comprehension`。
 
 ## 页面里有什么
@@ -17,7 +17,10 @@
 | 人格 | **只做局部人格**：按项目目录编辑、按模板新建、打开原文件；全局人格已删除 |
 | 对话与 QQ | 本项目对话列表、新建/打开、把选中的对话接到 QQ、解除绑定、QQ 机器人扫码绑定 |
 | 记忆 | 世界引擎状态、参与记忆的对话数、最近轮数、**记忆镜像**（可直接读） |
-| B站 | 扫码登录、自动时间（峰谷 + 自定义时间点 + 联网校时）、关注来源与人数、人格/记忆开关、额外要求、每天条数、现在跑一轮、日志与报告 |
+| B站 | 扫码登录、自动时间（峰谷 + 自定义时间点 + 联网校时）、关注来源与人数、人格/记忆开关、额外要求、每天条数、私信互通/读图、现在跑一轮、日志与报告 |
+| 表情包 | dsh-meme 状态、AI 斗图开关、图库管理入口 |
+| 语音 | 云端 Qwen-TTS / Sambert、本地 Qwen3-TTS / vLLM / OpenAI 兼容 / GPT-SoVITS / CosyVoice / Fish / 自定义 HTTP、试听、发到 QQ |
+| 环境 | 逐项体检（Node/Python/dashscope/uv/venv/ffmpeg/yt-dlp/SILK/QQ 补丁/内置引擎），缺什么、命令是什么都写出来；有「一键修复内置引擎」重新挂载 |
 | 关于 | 版本、许可、上游署名、发布命令 |
 
 ## 人格与提示词：只留一处会生效
@@ -48,9 +51,16 @@
 dsh plugin --profile web add dsh-chat-comprehension
 ```
 
-依赖：`dsh-agent-md`、`dsh-bili-scroll`、`dsh-world`、`@tencent-connect/dsh-qqbot`。
-发布前，这三个引擎需要以你的 npm scope 发布（或把本仓库的 fork 一起发），
-`dsh-chat-comprehension` 的 `package.json` 里把它们列为依赖即可；`cordis.patch.yml` 会插入对应的行。
+本包已经内置五个引擎的宿主核心与资产（`dsh-agent-md`、`dsh-bili-scroll`、`dsh-world`、`dsh-meme`、`dsh-video-storyboard`），**不需要另外安装它们**；
+插件加载时自动挂载。已经单独安装的引擎会优先用你那份（可选），不会重复挂载。
+
+仍需单独准备的是：
+
+- `@tencent-connect/dsh-qqbot`（QQ 网关；本包只自动打 companion 补丁）；
+- 原生工具：ffmpeg / yt-dlp（视频分镜用）、dashscope（Sambert 用）、uv；
+- 你自己的 TTS Key（不启用语音就发文字）。
+
+内置引擎的 host 代码在 `vendor/`；各引擎自带的设置页/客户端不再加载，统一由本页面接管。
 
 ## 开发（本机）
 
@@ -75,20 +85,20 @@ dsh plugin --profile web add dsh-chat-comprehension
 `dsh-chat-comprehension` **不会**把 `@tencent-connect/dsh-qqbot` 一起装进来：它在
 `peerDependencies` 里只是可选 peer，`cordis.patch.yml` 也只插入聚合入口这一行。
 
-需要 QQ 的能力时，请单独安装 0.5.3：
+需要 QQ 的能力时，请单独安装 0.5.3 / 0.5.4 / 0.5.5：
 
 ```bash
-dsh plugin --profile web add @tencent-connect/dsh-qqbot@0.5.3
+dsh plugin --profile web add @tencent-connect/dsh-qqbot@0.5.5
 ```
 
 插件加载时会自动扫描 `~/.dsh/profiles/*/node_modules/@tencent-connect/dsh-qqbot`：
 
-- 发现 **0.5.3** → 自动打上补丁（数据在 `lib/qqbot-0.5.3-patches.json`）：
+- 发现 **0.5.3 / 0.5.4 / 0.5.5** → 自动打上补丁（0.5.5 的 `lib/gateway/` 和 0.5.3 的 `dist/gateway/` 都支持）（数据在 `lib/qqbot-0.5.3-patches.json`）：
   - v1：`companionQq` 服务、语音回复、关流式；
   - v2：语音按 SILK 发（QQ 原生格式）、QQ 小程序卡片（B站 分享）补上视频链接（在访问控制之后）；
   - 每个文件第一次改动前留 `*.companion-orig` 备份，改完做 `node --check`，不过就整份还原；
 - 已经打过的步骤 → 跳过（可以反复跑）；
-- 其他版本 → 不硬改，页面「环境」里明确提示只适配 0.5.3；
+- 其他版本 → 不硬改，页面「环境」里明确提示只适配 0.5.3 / 0.5.4 / 0.5.5；
 - QQ 网关重装/升级覆盖了补丁 → 下次启动自动补回来。
 
 打完补丁需要**重启一次 DSH** 才会加载到打过补丁的 qqbot 模块。页面「环境」里有
