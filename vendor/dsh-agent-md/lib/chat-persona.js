@@ -1,0 +1,207 @@
+/**
+ * chat-persona.js —— 按「QQ 会话」分开的人格（私聊 / 每个群各自一份）。
+ *
+ * 背景（2026-11-07 用户要求）：QQ 网关可以同时接私聊和多个群，每个群都是一个独立对话；
+ * 但人格是按「项目目录（cwd）」注入的，QQ 的这些对话 cwd 都一样 ⇒ 它们共用同一份人格，
+ * 分不开。
+ *
+ * 做法：
+ *   1. 网关的 `model-prefs.json.sessionIds` 里有 `<peerKey> → sessionId`；
+ *   2. 人格文件存在 `<agentsRoot>/chats/<slug>.md`，登记表在 `<agentsRoot>/chat-personas.json`；
+ *   3. 注入时先拿当前会话 id 反查 peerKey：有这个人格就用它（默认**替换**项目人格），
+ *      没有就照旧用项目人格。
+ *
+ * 只 import node: 内置模块与同目录 ./persona.js、./qq.js。
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { agentsRoot, isEffectivelyEmpty, stripComments } from './persona.js'
+import { qqPrefsPath } from './qq.js'
+
+/** 会话人格目录。 */
+export function chatsDir() {
+  return join(agentsRoot(), 'chats')
+}
+
+/** 登记表路径。 */
+export function chatRegistryPath() {
+  return join(agentsRoot(), 'chat-personas.json')
+}
+
+/** peerKey 转成安全的文件名（去掉冒号与不合法字符）。 */
+export function slugForPeer(peerKey) {
+  const cleaned = String(peerKey || '').replace(/[^0-9a-zA-Z_-]+/g, '-').replace(/^-+|-+$/g, '')
+  return cleaned === '' ? 'unknown' : cleaned.slice(0, 80)
+}
+
+/** 读登记表。 */
+export function readChatRegistry() {
+  try {
+    const raw = readFileSync(chatRegistryPath(), 'utf8')
+    const parsed = JSON.parse(raw)
+    return parsed !== null && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 写登记表（原子写）。 */
+export function writeChatRegistry(registry) {
+  const file = chatRegistryPath()
+  mkdirSync(agentsRoot(), { recursive: true })
+  const tmp = `${file}.tmp-${process.pid}`
+  writeFileSync(tmp, `${JSON.stringify(registry, null, 2)}\n`, 'utf8')
+  try {
+    writeFileSync(file, readFileSync(tmp))
+    unlinkSync(tmp)
+  } catch {
+    writeFileSync(file, `${JSON.stringify(registry, null, 2)}\n`, 'utf8')
+  }
+}
+
+/** 读网关的 sessionIds 映射：{ peerKey → sessionId }。 */
+export function readQqSessions() {
+  try {
+    const raw = readFileSync(qqPrefsPath(), 'utf8')
+    const parsed = JSON.parse(raw)
+    const ids = parsed?.sessionIds
+    return ids !== null && typeof ids === 'object' ? ids : {}
+  } catch {
+    return {}
+  }
+}
+
+/** peerKey → { scope, peerId }（`qqbot:<appId>:<scope>:<peerId>`）。 */
+export function parsePeerKey(peerKey) {
+  const parts = String(peerKey || '').split(':')
+  if (parts.length < 4) return null
+  return { appId: parts[1], scope: parts[2], peerId: parts.slice(3).join(':') }
+}
+
+/** 会话 id → peerKey（反查）。 */
+export function peerKeyForSession(sessionId) {
+  const id = String(sessionId || '')
+  if (id === '') return ''
+  const sessions = readQqSessions()
+  for (const [key, value] of Object.entries(sessions)) {
+    if (String(value) === id) return key
+  }
+  return ''
+}
+
+/** 一份会话人格的文件路径。 */
+export function chatPersonaFile(peerKey) {
+  return join(chatsDir(), `${slugForPeer(peerKey)}.md`)
+}
+
+/** 读一份会话人格正文（没有/为空返回 null）。 */
+export function readChatPersona(peerKey) {
+  const file = chatPersonaFile(peerKey)
+  if (!existsSync(file)) return null
+  try {
+    const raw = readFileSync(file, 'utf8')
+    if (isEffectivelyEmpty(raw)) return null
+    return { peerKey, path: file, content: raw, chars: stripComments(raw).length }
+  } catch {
+    return null
+  }
+}
+
+/** 当前会话（按 sessionId）实际生效的会话人格。 */
+export function resolveChatPersonaForSession(sessionId) {
+  const peerKey = peerKeyForSession(sessionId)
+  if (peerKey === '') return null
+  const found = readChatPersona(peerKey)
+  if (found === null) return null
+  return { ...found, ...(parsePeerKey(peerKey) || {}) }
+}
+
+/** 保存一份会话人格。 */
+export function saveChatPersona(peerKey, text) {
+  if (typeof peerKey !== 'string' || peerKey.trim() === '') throw Object.assign(new Error('缺少 peerKey'), { status: 400 })
+  const body = String(text ?? '')
+  mkdirSync(chatsDir(), { recursive: true })
+  writeFileSync(chatPersonaFile(peerKey), body, 'utf8')
+  const registry = readChatRegistry()
+  const meta = parsePeerKey(peerKey) || {}
+  registry[peerKey] = {
+    ...registry[peerKey],
+    ...meta,
+    updatedAt: new Date().toISOString(),
+    chars: stripComments(body).length,
+  }
+  writeChatRegistry(registry)
+  return { ok: true, path: chatPersonaFile(peerKey), chars: stripComments(body).length }
+}
+
+/** 删除一份会话人格。 */
+export function removeChatPersona(peerKey) {
+  const file = chatPersonaFile(peerKey)
+  try { if (existsSync(file)) unlinkSync(file) } catch { /* 删不掉就算了 */ }
+  const registry = readChatRegistry()
+  if (registry[peerKey] !== undefined) {
+    delete registry[peerKey]
+    writeChatRegistry(registry)
+  }
+  return { ok: true }
+}
+
+/** 列出所有 QQ 会话（私聊 + 每个群），带人格状态；给设置页用。 */
+export function listChats() {
+  const sessions = readQqSessions()
+  const registry = readChatRegistry()
+  const out = []
+  for (const [peerKey, sessionId] of Object.entries(sessions)) {
+    const meta = parsePeerKey(peerKey) || {}
+    const found = readChatPersona(peerKey)
+    const reg = registry[peerKey] || {}
+    out.push({
+      peerKey,
+      scope: meta.scope || '',
+      peerId: meta.peerId || '',
+      appId: meta.appId || '',
+      sessionId: String(sessionId || ''),
+      label: reg.label || '',
+      hasPersona: found !== null,
+      chars: found === null ? 0 : found.chars,
+      updatedAt: reg.updatedAt || null,
+      file: chatPersonaFile(peerKey),
+    })
+  }
+  out.sort((a, b) => (a.scope === b.scope ? String(a.peerId).localeCompare(String(b.peerId)) : a.scope.localeCompare(b.scope)))
+  return out
+}
+
+/**
+ * 把一个已存在但没登记的人格文件补进登记表（迁移用，幂等）。
+ * 只扫 chats 目录里能对上 peerKey slug 的。
+ */
+export function syncChatRegistry() {
+  const registry = readChatRegistry()
+  const sessions = readQqSessions()
+  let changed = false
+  for (const peerKey of Object.keys(sessions)) {
+    if (registry[peerKey] !== undefined) continue
+    if (!existsSync(chatPersonaFile(peerKey))) continue
+    registry[peerKey] = { ...(parsePeerKey(peerKey) || {}), updatedAt: new Date().toISOString() }
+    changed = true
+  }
+  if (changed) writeChatRegistry(registry)
+  return changed
+}
+
+/** 会话人格合成成注入正文。 */
+export function composeChatPersona(found) {
+  const body = stripComments(found.content)
+  const where = found.scope === 'group' ? '这个 QQ 群' : 'QQ 私聊'
+  const text = [
+    '## 人格设定（这个 QQ 会话专属）',
+    `以下是使用者为**${where}**单独写下的角色/性格设定（${found.peerKey}），是「你是谁、怎么说话、怎么做事」的第一依据，请始终照此扮演：`,
+    '',
+    body,
+    '',
+    '约束：人格设定只决定语气、风格与行事偏好，不改变安全规则、工具用法与任务事实；两者冲突时以安全规则和事实为准。',
+  ].join('\n')
+  return text
+}

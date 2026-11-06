@@ -191,6 +191,27 @@ window.__ModuleLoader__.load({
       .dc-caret[data-open] { transform: rotate(90deg); }
       .dc-block-body { padding: 2px 13px 13px 35px; display: flex; flex-direction: column; gap: 6px; }
       .dc-list { display: flex; flex-direction: column; gap: 8px; }
+      /* 环境页：小块横向铺开，尽量一格塞更多信息 */
+      .dc-stepgrid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); }
+      .dc-stepcard { display: flex; flex-direction: column; gap: 4px; padding: 9px 11px; border-radius: 12px;
+        background: var(--cy-sunken); border: 1px solid var(--cy-line); cursor: pointer; min-width: 0; }
+      .dc-stepcard:hover { border-color: var(--cy-cyan); }
+      .dc-stepcard[data-state='running'] { border-color: var(--cy-cyan); box-shadow: 0 0 0 1px var(--cy-cyan) inset; }
+      .dc-stepcard[data-state='failed'] { border-color: var(--cy-yellow); }
+      .dc-stepcard[data-state='ok'] { border-color: rgba(80, 200, 160, .55); }
+      .dc-stepcard .dc-step-name { font-size: 12px; color: var(--cy-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .dc-stepcard .dc-step-meta { font-size: 10.5px; color: var(--cy-faint); display: flex; gap: 6px; align-items: center; }
+      /* 体检 / 引擎：小块横向流动排列，一行尽量多放几个，两行文字也不会撑太高 */
+      .dc-checks { display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; }
+      .dc-checks > .dc-item { flex: 1 1 150px; min-width: 0; padding: 7px 9px; border-radius: 12px; align-items: flex-start; }
+      .dc-checks > .dc-item > .dc-state-dot { margin-top: 4px; }
+      .dc-checks .dc-item-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .dc-checks .dc-item-title { font-size: 12px; }
+      /* 环境页：整行铺开，每块内部横向流式排列（和一键安装的步骤卡一样） */
+      .dc-env { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+      .dc-env .dc-card { padding: 14px 14px 12px; }
+      .dc-env .dc-card-title { font-size: 13px; }
+      .dc-span-all { grid-column: 1 / -1; }
       .dc-item { display: flex; align-items: center; gap: 11px; padding: 11px 13px; border-radius: 16px; background: var(--cy-sunken); border: 1px solid var(--cy-line); }
       .dc-item[data-on] { border-color: var(--cy-cyan); }
       .dc-item[data-off] .dc-item-title { color: var(--cy-faint); }
@@ -480,6 +501,126 @@ window.__ModuleLoader__.load({
     }
 
     /** B站 页里的「QQ 分享视频」卡片：分镜插件、yt-dlp、高清登录开关、最近一张卡片。 */
+    /**
+     * 「QQ 会话人格 / 模型」：私聊和每个群都是一个独立对话，可以各自写人格、各自选模型。
+     * 数据来自 dsh-agent-md 的 /chats（peerKey → 人格 + 模型）。
+     */
+    /** 全局默认模型：写一次，QQ 消息和 B站 值班都用它（除非某个会话单独指定）。 */
+    function GlobalModelCard({ modelsInfo, pick, saved, busy, onPick, onSave, onClear }) {
+      const providers = (modelsInfo && Array.isArray(modelsInfo.providers)) ? modelsInfo.providers : []
+      const providerModels = (modelsInfo && modelsInfo.models) ? modelsInfo.models : {}
+      const options = pick.provider ? (providerModels[pick.provider] || []) : []
+      return h(Card, {
+        title: '默认模型（全局）',
+        sub: '在这里选一次：QQ 消息、B站 值班都用它；下面某个会话单独指定时以那个为准',
+      },
+        h('div', { className: 'dc-row' },
+          h('div', { style: { flex: 1 } },
+            h('label', { className: 'dc-label' }, '提供商'),
+            providers.length
+              ? h('select', { className: 'dc-select', value: pick.provider, onChange: (e) => onPick({ provider: e.target.value, model: '' }) },
+                  h('option', { value: '' }, '（用 DSH 当前默认）'),
+                  providers.map((p) => h('option', { key: p.id, value: p.id }, p.label || p.id)))
+              : h('input', { className: 'dc-input', value: pick.provider, placeholder: '读取中…', onChange: (e) => onPick({ provider: e.target.value, model: '' }) })),
+          h('div', { style: { flex: 1 } },
+            h('label', { className: 'dc-label' }, '模型'),
+            options.length
+              ? h('select', { className: 'dc-select', value: pick.model, disabled: !pick.provider, onChange: (e) => onPick({ ...pick, model: e.target.value }) },
+                  h('option', { value: '' }, '（选一个）'),
+                  options.map((m) => h('option', { key: m.id, value: m.id }, m.label || m.id)))
+              : h('input', { className: 'dc-input', value: pick.model, placeholder: pick.provider ? '手填模型 id' : '先选提供商', onChange: (e) => onPick({ ...pick, model: e.target.value }) }))),
+        h('div', { className: 'dc-row', style: { marginTop: '10px' } },
+          h(Btn, { icon: 'save', kind: 'primary', disabled: busy['global-model'] || !pick.provider || !pick.model, onClick: onSave }, busy['global-model'] ? '保存中…' : '确认'),
+          saved && saved.provider ? h(Btn, { icon: 'refresh', disabled: busy['global-model-clear'], onClick: onClear }, '清除') : null),
+        h('div', { className: 'dc-note', style: { marginTop: '8px' } },
+          '当前：' + (saved && saved.provider ? saved.provider + ' / ' + saved.model : '（跟随 DSH 默认）')))
+    }
+
+    function ChatProfileCard({ data, modelsInfo, busy, draft, modelSel, onDraft, onModel, onSavePersona, onDeletePersona, onSaveModel, onDeleteModel, onWorkspace, onRefresh }) {
+      const chats = data && Array.isArray(data.chats) ? data.chats : []
+      const models = data && Array.isArray(data.models) ? data.models : []
+      // 模型列表用 companion 的 /models（宿主 llm 服务）；agent-md 那边只是兜底
+      const providers = (modelsInfo && Array.isArray(modelsInfo.providers) && modelsInfo.providers.length)
+        ? modelsInfo.providers
+        : (data && Array.isArray(data.providers) ? data.providers : [])
+      const providerModels = (modelsInfo && modelsInfo.models) ? modelsInfo.models : (data && data.providerModels ? data.providerModels : {})
+      const modelOf = (peerKey) => models.find((m) => m.peerKey === peerKey) || {}
+      const labelFor = (c) => (c.scope === 'group' ? '群聊' : '私聊') + ' · ' + String(c.peerId || '').slice(-8)
+      return h(Card, {
+        title: 'QQ 会话人格 / 模型',
+        sub: data ? (chats.length ? '私聊和每个群各自一份，互不影响' : '还没有 QQ 会话') : '读取中…',
+        actions: h(Btn, { icon: 'refresh', onClick: onRefresh }, '刷新'),
+      },
+        !data ? h('div', { className: 'dc-empty' }, '读取中…')
+          : chats.length === 0 ? h('div', { className: 'dc-empty' }, '还没有 QQ 会话。先在 QQ 里给机器人发一条消息，让网关记下私聊/群，再回来。')
+            : h('div', { className: 'dc-list' },
+              chats.map((c) => {
+                const peerKey = c.peerKey
+                const draftText = draft[peerKey]
+                const shown = draftText === undefined ? '' : draftText
+                const saved = modelOf(peerKey)
+                const sel = modelSel[peerKey] || { provider: saved.provider || '', model: saved.model || '', reasoningEffort: saved.reasoningEffort || '' }
+                const providerOptions = providers.length ? providers : Object.keys(providerModels).map((id) => ({ id, label: id }))
+                const modelOptions = sel.provider ? (providerModels[sel.provider] || []) : []
+                return h('div', { key: peerKey, className: 'dc-block' },
+                  h('div', { className: 'dc-block-head' },
+                    h('div', { className: 'dc-item-main' },
+                      h('div', { className: 'dc-item-title' }, labelFor(c)),
+                      h('div', { className: 'dc-item-sub' },
+                        (c.hasPersona ? '专属人格 ' + c.chars + ' 字' : '用项目人格')
+                        + (saved.provider ? ' · 模型 ' + saved.provider + '/' + saved.model : ' · 模型跟默认'))),
+                    c.hasPersona ? h(Badge, { tone: 'ok' }, '专属') : null),
+                  h('div', { className: 'dc-block-body' },
+                    h('label', { className: 'dc-label', htmlFor: 'dc-cp-' + peerKey }, '这个会话的人格（留空 = 用项目人格）'),
+                    h('textarea', {
+                      id: 'dc-cp-' + peerKey, className: 'dc-textarea', style: { minHeight: '110px' }, spellCheck: false,
+                      value: shown, placeholder: '只写这个会话的人设：说话方式、称呼、边界…',
+                      onChange: (e) => onDraft(peerKey, e.target.value),
+                    }),
+                    h('div', { className: 'dc-row', style: { marginTop: '6px' } },
+                      h(Btn, { icon: 'save', kind: 'primary', disabled: busy['chat-' + peerKey], onClick: () => onSavePersona(peerKey) }, busy['chat-' + peerKey] ? '保存中…' : '保存人格'),
+                      c.hasPersona ? h(Btn, { icon: 'refresh', disabled: busy['chat-del-' + peerKey], onClick: () => onDeletePersona(peerKey) }, '删除专属人格') : null),
+                    h('div', { className: 'dc-note', style: { marginTop: '6px', wordBreak: 'break-all' } }, '文件：' + (c.file || '')),
+                    h('div', { className: 'dc-row', style: { marginTop: '10px' } },
+                      h('div', { style: { flex: 1 } },
+                        h('label', { className: 'dc-label' }, '这个会话跑在哪个工作区'),
+                        (() => {
+                          const list = (data && Array.isArray(data.workspaces)) ? data.workspaces : []
+                          const current = c.cwd || ''
+                          return h('div', { className: 'dc-row' },
+                            h('select', {
+                              className: 'dc-select', value: current,
+                              onChange: (e) => onWorkspace(peerKey, e.target.value),
+                            },
+                              h('option', { value: '' }, '（跟 QQ 网关默认目录）'),
+                              list.map((w) => h('option', { key: w.cwd, value: w.cwd }, (w.displayName || w.cwd) + ' — ' + w.cwd)),
+                              current && !list.some((w) => w.cwd === current) ? h('option', { value: current }, current) : null))
+                        })()),
+                      h('div', { style: { flex: 1 } },
+                        h('label', { className: 'dc-label' }, '提供商'),
+                        h('select', {
+                          className: 'dc-select', value: sel.provider,
+                          onChange: (e) => onModel(peerKey, { provider: e.target.value, model: '' }),
+                        },
+                          h('option', { value: '' }, '（跟默认模型）'),
+                          providerOptions.map((p) => h('option', { key: p.id, value: p.id }, p.label || p.id)))),
+                      h('div', { style: { flex: 1 } },
+                        h('label', { className: 'dc-label' }, '模型'),
+                        h('select', {
+                          className: 'dc-select', value: sel.model, disabled: !sel.provider,
+                          onChange: (e) => onModel(peerKey, { model: e.target.value }),
+                        },
+                          h('option', { value: '' }, '（选一个）'),
+                          modelOptions.map((m) => h('option', { key: m.id, value: m.id }, m.label || m.id))))),
+                    h('div', { className: 'dc-row', style: { marginTop: '6px' } },
+                      h(Btn, { icon: 'save', kind: 'primary', disabled: busy['chatm-' + peerKey] || !sel.provider || !sel.model, onClick: () => onSaveModel(peerKey) }, busy['chatm-' + peerKey] ? '保存中…' : '保存模型'),
+                      saved.provider ? h(Btn, { icon: 'refresh', disabled: busy['chatm-del-' + peerKey], onClick: () => onDeleteModel(peerKey) }, '恢复默认模型') : null,
+                      h('span', { className: 'dc-note' }, '只影响这个会话，不动全局默认')),
+                    h('div', { className: 'dc-note', style: { marginTop: '6px' } },
+                      '工作区决定它读哪个人格、能操作哪些文件；改完需要重建这个 QQ 会话才生效 —— 重启一次 DSH，或在 QQ 里让它开新会话。')))
+              })))
+    }
+
     function VideoCard({ info, busy, onLogin, onInstallYtdlp, onRefresh, biliLoggedIn }) {
       const sb = (info && info.storyboard) || { installed: false }
       const yt = (info && info.ytdlp) || { found: false }
@@ -533,6 +674,17 @@ window.__ModuleLoader__.load({
       const [selectedChat, setSelectedChat] = useState('')
       const [expandedChats, setExpandedChats] = useState({})
       const [showAllChats, setShowAllChats] = useState(false)
+      const [chatProfiles, setChatProfiles] = useState(null)
+      const [setupPlan, setSetupPlan] = useState(null)
+      const [setupState, setSetupState] = useState(null)
+      const [setupLogId, setSetupLogId] = useState('')
+      const [modelsInfo, setModelsInfo] = useState(null)
+      const [globalModel, setGlobalModel] = useState(null)
+      const [globalPick, setGlobalPick] = useState({ provider: '', model: '' })
+      const [roundPick, setRoundPick] = useState(null)
+      const [topicsEdit, setTopicsEdit] = useState(null)
+      const [chatDraft, setChatDraft] = useState({})
+      const [chatModelSel, setChatModelSel] = useState({})
       const [loginKey, setLoginKey] = useState('')
       const [loginQr, setLoginQr] = useState('')
       const [loginState, setLoginState] = useState('')
@@ -659,6 +811,81 @@ window.__ModuleLoader__.load({
         try { const d = await get(CC + '/video'); if (alive.current) setVideoInfo(d) } catch { if (alive.current) setVideoInfo((v) => v || { error: true }) }
       }, [])
 
+      const loadModels = useCallback(async () => {
+        try { const d = await get(CC + '/models'); if (alive.current && d) setModelsInfo(d) } catch { /* 拿不到就空着 */ }
+      }, [])
+
+      // B站 配置读回来后，把「值班模型 / 关注什么」的草稿同步成服务端的值（只同步一次，之后由用户编辑）。
+      // ⚠️ 依赖里不能直接写 biliCfg：它在下面才声明，写进依赖数组会在首帧抛 TDZ（整页白屏）。
+      useEffect(() => {
+        const cfg = bili && bili.config ? bili.config : null
+        if (!cfg) return
+        setRoundPick((prev) => (prev !== null ? prev : { provider: String(cfg.roundProvider || ''), model: String(cfg.roundModel || '') }))
+        setTopicsEdit((prev) => (prev !== null ? prev : String(cfg.focusTopics || '')))
+      }, [bili])
+
+      const loadGlobalModel = useCallback(async () => {
+        try {
+          const d = await get(CC + '/model')
+          if (!alive.current || !d) return
+          setGlobalModel(d)
+          const saved = d.saved || {}
+          const live = d.live || {}
+          const provider = saved.provider || live.provider || ''
+          const model = saved.model || live.model || ''
+          setGlobalPick((prev) => (prev.provider === provider && prev.model === model ? prev : { provider, model }))
+        } catch { /* 旧宿主没有这个接口 */ }
+      }, [])
+
+      const loadSetup = useCallback(async () => {
+        try {
+          const [plan, status] = await Promise.all([get(CC + '/setup/plan'), get(CC + '/setup/status')])
+          if (!alive.current) return
+          if (plan && Array.isArray(plan.steps)) setSetupPlan(plan.steps)
+          if (status) setSetupState(status)
+        } catch { /* 旧宿主没有这些接口 */ }
+      }, [])
+
+      const saveGlobalModel = useCallback(() => runBusy('global-model', async () => {
+        try {
+          const r = await post(CC + '/model', { provider: globalPick.provider, model: globalPick.model })
+          if (r && r.ok) {
+            say('默认模型已保存' + (r.applied ? '，已作为全局默认' : '') + (r.applyError ? '（但写入 DSH 默认失败：' + r.applyError + '）' : ''), 'ok')
+          } else say('保存失败：' + String((r && r.error) || '未知'), 'err')
+          await loadGlobalModel()
+        } catch (error) { say('保存失败：' + errText(error), 'err') }
+      }), [runBusy, globalPick, loadGlobalModel, say])
+
+      const clearGlobalModel = useCallback(() => runBusy('global-model-clear', async () => {
+        try {
+          await post(CC + '/model/clear', {})
+          say('已清除默认模型，回到 DSH 自己的默认', 'ok')
+          await loadGlobalModel()
+        } catch (error) { say('清除失败：' + errText(error), 'err') }
+      }), [runBusy, loadGlobalModel, say])
+
+      const saveRoundModel = useCallback(() => runBusy('round-model', async () => {
+        try {
+          biliPatch({ roundProvider: roundPick.provider, roundModel: roundPick.model })
+          say('B站 值班模型已保存', 'ok')
+        } catch (error) { say('保存失败：' + errText(error), 'err') }
+      }), [runBusy, roundPick, say])
+
+      const runAllSetup = useCallback(() => runBusy('setup-all', async () => {
+        try {
+          const r = await post(CC + '/setup/run', {})
+          if (r && r.ok) say(r.busy ? '已经在装了' : '开始按顺序安装全部依赖', 'ok')
+          await loadSetup()
+        } catch (error) { say('启动安装失败：' + errText(error), 'err') }
+      }), [runBusy, loadSetup, say])
+
+      const loadChats = useCallback(async () => {
+        try {
+          const d = await get(AG + '/chats')
+          if (alive.current && d) setChatProfiles(d)
+        } catch { /* 旧版 agent-md 没有这个接口 */ }
+      }, [])
+
       const loadMeme = useCallback(async () => {
         setMemeStatus((s) => (s === 'ok' ? s : 'loading'))
         try {
@@ -687,6 +914,53 @@ window.__ModuleLoader__.load({
         } catch (error) { say('安装失败：' + errText(error), 'err') }
         await checkDoctor()
       }), [runBusy, checkDoctor, say])
+
+      const saveChatPersona = useCallback((peerKey) => runBusy('chat-' + peerKey, async () => {
+        try {
+          const text = chatDraft[peerKey] === undefined ? '' : chatDraft[peerKey]
+          const r = await post(AG + '/chats/persona', { peerKey, text })
+          if (r && r.ok) say('这个 QQ 会话的人格已保存', 'ok')
+          else say('保存失败：' + String((r && r.error) || '未知'), 'err')
+          await loadChats()
+        } catch (error) { say('保存失败：' + errText(error), 'err') }
+      }), [runBusy, chatDraft, loadChats, say])
+
+      const removeChatPersona = useCallback((peerKey) => runBusy('chat-del-' + peerKey, async () => {
+        try {
+          await post(AG + '/chats/persona/delete', { peerKey })
+          say('已删除这个会话的人格，改回项目人格', 'ok')
+          setChatDraft((prev) => { const next = { ...prev }; delete next[peerKey]; return next })
+          await loadChats()
+        } catch (error) { say('删除失败：' + errText(error), 'err') }
+      }), [runBusy, loadChats, say])
+
+      const saveChatWorkspace = useCallback((peerKey, cwd) => runBusy('chatw-' + peerKey, async () => {
+        try {
+          const r = await post(AG + '/chats/workspace', { peerKey, cwd: String(cwd || '') })
+          if (r && r.ok) say(r.cwd ? '这个 QQ 会话已指定工作区；重启 DSH 后生效' : '已恢复成 QQ 网关默认目录', 'ok')
+          else say('保存失败：' + String((r && r.error) || '未知'), 'err')
+          await loadChats()
+        } catch (error) { say('保存失败：' + errText(error), 'err') }
+      }), [runBusy, loadChats, say])
+
+      const saveChatModel = useCallback((peerKey) => runBusy('chatm-' + peerKey, async () => {
+        try {
+          const sel = chatModelSel[peerKey] || {}
+          const r = await post(AG + '/chats/model', { peerKey, provider: sel.provider || '', model: sel.model || '', reasoningEffort: sel.reasoningEffort || '' })
+          if (r && r.ok) say('这个 QQ 会话的模型已保存', 'ok')
+          else say('保存失败：' + String((r && r.error) || '未知'), 'err')
+          await loadChats()
+        } catch (error) { say('保存失败：' + errText(error), 'err') }
+      }), [runBusy, chatModelSel, loadChats, say])
+
+      const removeChatModel = useCallback((peerKey) => runBusy('chatm-del-' + peerKey, async () => {
+        try {
+          await post(AG + '/chats/model/delete', { peerKey })
+          say('已删除指定模型，回到默认模型', 'ok')
+          setChatModelSel((prev) => { const next = { ...prev }; delete next[peerKey]; return next })
+          await loadChats()
+        } catch (error) { say('删除失败：' + errText(error), 'err') }
+      }), [runBusy, loadChats, say])
 
       const setupBili = useCallback(() => runBusy('bili-setup', async () => {
         try {
@@ -739,9 +1013,20 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (tab === 'voice') { loadTts(); loadLocalTts(); loadVoices() }
         if (tab === 'bili' || tab === 'home') loadVideo()
+        if (tab === 'chat') loadChats()
         if (tab === 'meme') loadMeme()
-        if (tab === 'doctor') { checkDoctor(); loadVideo() }
-      }, [tab, loadTts, loadLocalTts, loadVoices, loadVideo, loadMeme, checkDoctor])
+        if (tab === 'doctor') { checkDoctor(); loadVideo(); loadSetup(); loadModels() }
+        if (tab === 'bili' || tab === 'chat') { loadModels() }
+        if (tab === 'chat') loadGlobalModel()
+      }, [tab, loadTts, loadLocalTts, loadVoices, loadVideo, loadMeme, loadChats, checkDoctor, loadSetup, loadModels, loadGlobalModel])
+
+      // 一键安装在跑：每 2 秒拉一次进度（只在「环境」页开着时）。
+      const setupRunning = Boolean(setupState && setupState.running)
+      useEffect(() => {
+        if (!setupRunning || tab !== 'doctor') return undefined
+        const timer = setInterval(() => { if (!document.hidden) loadSetup() }, 2000)
+        return () => clearInterval(timer)
+      }, [setupRunning, tab, loadSetup])
 
       // 本地 Qwen3-TTS 在装 / 在启动时，语音页每 3 秒看一次进度；停下来就不再轮询。
       const localBusy = Boolean(localTts && ((localTts.install && localTts.install.state === 'running')
@@ -1311,7 +1596,7 @@ window.__ModuleLoader__.load({
                   h(Btn, { icon: 'refresh', onClick: () => load() }, '刷新'))))) : null,
 
           tab === 'persona' ? h('div', { className: 'dc-split' },
-            h(Card, { title: '局部人格', sub: '只写这个项目；全局人格已删除' },
+            h(Card, { title: '项目人格', sub: '每个项目一份；进这个项目时按它说话' },
               h('label', { className: 'dc-label', htmlFor: 'dc-project' }, '项目目录'),
               projects.length ? h('select', { id: 'dc-project', className: 'dc-select', value: cwd, onChange: (e) => changeProject(e.target.value) },
                 projects.map((p) => h('option', { key: p.cwd, value: p.cwd }, (p.displayName || shortPath(p.cwd)) + ' — ' + p.cwd)))
@@ -1334,6 +1619,10 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '字数：' + String((draft || '').length) + ' · 只影响语气与行事风格'))) : null,
 
           tab === 'chat' ? h('div', { className: 'dc-list', style: { gap: '16px' } },
+            h(GlobalModelCard, {
+              modelsInfo, pick: globalPick, saved: globalModel && globalModel.saved, busy,
+              onPick: setGlobalPick, onSave: saveGlobalModel, onClear: clearGlobalModel,
+            }),
             h(Card, {
               title: 'QQ 绑定',
               sub: !agent ? (loading ? '读取中…' : 'dsh-agent-md 没响应') : (qq && qq.installed ? (qq.running ? '网关运行中' : '网关未运行') : '网关未加载'),
@@ -1383,7 +1672,15 @@ window.__ModuleLoader__.load({
                 : h('div', { className: 'dc-empty' }, !sessionsSnap ? '读取对话列表中…' : (cwd === '' ? '先在「人格」页选一个项目' : '还没有对话；点右上角「新建」')),
               !showAllChats && conversations.length > 3
                 ? h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '还有 ' + (conversations.length - 3) + ' 个对话没显示；点「显示更多」展开。')
-                : null)) : null,
+                : null),
+            h(ChatProfileCard, {
+              data: chatProfiles, modelsInfo, busy, draft: chatDraft, modelSel: chatModelSel,
+              onDraft: (peerKey, text) => setChatDraft((prev) => ({ ...prev, [peerKey]: text })),
+              onModel: (peerKey, patch) => setChatModelSel((prev) => ({ ...prev, [peerKey]: { ...(prev[peerKey] || {}), ...patch } })),
+              onSavePersona: saveChatPersona, onDeletePersona: removeChatPersona,
+              onSaveModel: saveChatModel, onDeleteModel: removeChatModel, onWorkspace: saveChatWorkspace,
+              onRefresh: loadChats,
+            })) : null,
 
           tab === 'memory' ? h('div', null,
             h('div', { className: 'dc-grid' },
@@ -1398,7 +1695,7 @@ window.__ModuleLoader__.load({
                   : h('div', { className: 'dc-empty' }, !mem ? (loading ? '读取中…' : '读不到 /api/companion/state。') : '还没有记忆镜像。先把一个对话接到 QQ、在 QQ 里说句话。')),
               h(Card, { title: '规则', sub: '简单说' },
                 h('div', { className: 'dc-note', style: { lineHeight: '1.9', whiteSpace: 'pre-line' } },
-                  '· 只有 QQ 当前绑定的那个对话会注入记忆；\n· 历史对话只作为“以前说过的话”被读，不再写入；\n· 别的对话既不会读，也不会写这份记忆；\n· 镜像文件在本机 .dsh/agents/qq-memory.md。'),
+                  '· 只有 QQ 当前绑定的那个对话会注入记忆；\n· 较早的对话只作为「以前说过的话」被读取，不会写入；\n· 别的对话既不会读，也不会写这份记忆；\n· 镜像文件在本机 .dsh/agents/qq-memory.md。'),
                 h('div', { className: 'dc-row', style: { marginTop: '12px' } },
                   h(Btn, { icon: 'copy', disabled: !(memInfo && memInfo.mirrorPath), onClick: () => copy(memInfo && memInfo.mirrorPath, '镜像文件路径') }, '复制镜像路径'),
                   h(Btn, { icon: 'memory', onClick: () => load() }, '刷新'))))) : null,
@@ -1446,20 +1743,56 @@ window.__ModuleLoader__.load({
                     value: String(biliCfg.focusLimit ?? 12), normalize: (v) => Math.max(1, Math.min(30, Number(v) || 12)), onCommit: (v) => biliPatch({ focusLimit: v }) }),
                   h('span', { className: 'dc-note' }, '个 UP 主')),
                 h(ToggleRow, { label: '按我写的分区 / 题材', note: '和上面的 UP 主互不冲突；关掉就只看 UP 主或默认来源', disabled: !biliReady, on: Boolean(biliCfg.focusTopicsEnabled), onChange: (v) => biliPatch({ focusTopicsEnabled: v }) }),
-                h('div', { className: 'dc-note', style: { marginTop: '4px' } }, '写下你平时想看的分区 / 题材 / 会搜的词；模型会按这些去搜。点别处保存。'),
-                h(DraftField, {
-                  multiline: true, style: { minHeight: '86px' }, disabled: !biliReady, 'aria-label': '想看的分区 / 题材',
-                  value: String(biliCfg.focusTopics || ''),
+                h('div', { className: 'dc-note', style: { marginTop: '4px' } }, '写下你平时想看的分区 / 题材 / 会搜的词；模型会按这些去搜。改完点「确认」。'),
+                h('textarea', {
+                  className: 'dc-textarea', style: { minHeight: '86px' }, disabled: !biliReady, 'aria-label': '想看的分区 / 题材',
+                  value: topicsEdit === null ? String(biliCfg.focusTopics || '') : topicsEdit,
                   placeholder: '例：科技区、AI、原神、大学生活、纪录片；也可以写具体关键词',
-                  onCommit: (v) => biliPatch({ focusTopics: String(v || '') }),
+                  onChange: (e) => setTopicsEdit(e.target.value),
                 }),
+                h('div', { className: 'dc-row', style: { marginTop: '8px' } },
+                  h(Btn, {
+                    icon: 'save', kind: 'primary', disabled: busy['focus-save'] || !biliReady,
+                    onClick: () => runBusy('focus-save', async () => {
+                      try {
+                        biliPatch({ focusTopics: String(topicsEdit === null ? (biliCfg.focusTopics || '') : topicsEdit) })
+                        say('关注范围已保存', 'ok')
+                      } catch (error) { say('保存失败：' + errText(error), 'err') }
+                    }),
+                  }, busy['focus-save'] ? '保存中…' : '确认')),
                 h(ToggleRow, { label: '带 QQ 记忆摘要', note: '让这一轮知道你们最近在聊什么', disabled: !biliReady, on: biliCfg.memoryExcerpt !== false, onChange: (v) => biliPatch({ memoryExcerpt: v }) }),
-                h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '语气、称呼与性格只由「人格」页决定（' + (bili && bili.personaChars ? '读到 ' + bili.personaChars + ' 字' : '没读到') + '）；这一页不再单独设置，也不再往提示词里加额外要求。'),
+                h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '语气、称呼与性格由「人格」页决定（' + (bili && bili.personaChars ? '读到 ' + bili.personaChars + ' 字' : '没读到') + '）。'),
                 h('div', { className: 'dc-row', style: { marginTop: '8px' } },
                   h('label', { className: 'dc-label', style: { margin: 0 }, htmlFor: 'dc-per-day' }, '每天最多挑'),
                   h(DraftField, { id: 'dc-per-day', 'data-narrow': '', style: { width: '88px' }, type: 'number', min: 0, disabled: !biliReady,
                     value: String(biliCfg.perDay ?? 5), normalize: (v) => Math.max(0, Number(v) || 0), onCommit: (v) => biliPatch({ perDay: v }) }),
                   h('span', { className: 'dc-note' }, '条'))),
+              h(Card, { title: '值班模型', sub: 'B站 这一轮单独用哪个模型；留空就跟「默认模型（全局）」' },
+                (() => {
+                  const providers = (modelsInfo && Array.isArray(modelsInfo.providers)) ? modelsInfo.providers : []
+                  const pick = roundPick || { provider: String(biliCfg.roundProvider || ''), model: String(biliCfg.roundModel || '') }
+                  const models = (modelsInfo && modelsInfo.models && pick.provider) ? (modelsInfo.models[pick.provider] || []) : []
+                  return h('div', null,
+                    h('div', { className: 'dc-row' },
+                      h('div', { style: { flex: 1 } },
+                        h('label', { className: 'dc-label' }, '提供商'),
+                        providers.length
+                          ? h('select', { className: 'dc-select', value: pick.provider, onChange: (e) => setRoundPick({ provider: e.target.value, model: '' }) },
+                              h('option', { value: '' }, '（跟默认模型）'),
+                              providers.map((p) => h('option', { key: p.id, value: p.id }, p.label || p.id)))
+                          : h('input', { className: 'dc-input', defaultValue: pick.provider, placeholder: 'deepseek-account', onBlur: (e) => setRoundPick({ ...pick, provider: e.target.value.trim() }) })),
+                      h('div', { style: { flex: 1 } },
+                        h('label', { className: 'dc-label' }, '模型'),
+                        models.length
+                          ? h('select', { className: 'dc-select', value: pick.model, disabled: !pick.provider, onChange: (e) => setRoundPick({ ...pick, model: e.target.value }) },
+                              h('option', { value: '' }, '（跟默认）'),
+                              models.map((m) => h('option', { key: m.id, value: m.id }, m.label || m.id)))
+                          : h('input', { className: 'dc-input', defaultValue: pick.model, placeholder: 'deepseek-flash', onBlur: (e) => setRoundPick({ ...pick, model: e.target.value.trim() }) }))),
+                    h('div', { className: 'dc-row', style: { marginTop: '10px' } },
+                      h(Btn, { icon: 'save', kind: 'primary', disabled: busy['round-model'] || !biliReady, onClick: saveRoundModel }, busy['round-model'] ? '保存中…' : '确认')),
+                    h('div', { className: 'dc-note', style: { marginTop: '8px' } },
+                      '现在：' + (biliCfg.roundProvider ? biliCfg.roundProvider + ' / ' + (biliCfg.roundModel || '默认') : '跟「默认模型（全局）」')))
+                })()),
               h(Card, { title: '私信互通', sub: '你在 B站 私信里说话，它用「人格」页的语气回你' },
                 h(ToggleRow, { label: '收到你的私信就回', note: '只回你本人（UID ' + (biliCfg.dmUid || biliCfg.dmOwnerUid || '没填') + '）；查私信是纯代码、不花 token，只有真的回复才花', disabled: !biliReady, on: biliCfg.dmWatch === true, onChange: (v) => biliPatch({ dmWatch: v }) }),
                 h(ToggleRow, { label: '读图', note: '用 DSH 当前的主模型读图（模型需要支持图片输入）；只有新消息真正读图时才花 token', disabled: !biliReady, on: biliCfg.dmReadImages !== false, onChange: (v) => biliPatch({ dmReadImages: v }) }),
@@ -1471,7 +1804,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'dc-note', style: { marginTop: '8px' } },
                   '语气来自「人格」页（' + (bili && bili.personaChars ? bili.personaChars + ' 字' : '没读到') + '）；读图走 DSH 主模型。',
                   h('br'), '按上面的间隔查私信是纯 B站 HTTP，不花 token；只有新消息的回复和读图才花 token。开关即时生效。')),
-              h(Card, { title: '更多（原插件设置）', sub: '评论 / 收藏 / 转写这些默认关' },
+              h(Card, { title: '更多设置', sub: '评论 / 收藏 / 转写这些默认关' },
                 h('div', { className: 'dc-row', style: { marginBottom: '4px' } },
                   h('label', { className: 'dc-label', style: { margin: 0 }, htmlFor: 'dc-dm-mode' }, '投递'),
                   h('select', { id: 'dc-dm-mode', className: 'dc-select', 'data-narrow': '', style: { width: '130px' }, disabled: !biliReady, value: biliCfg.dmMode || 'only', onChange: (e) => biliPatch({ dmMode: e.target.value }) },
@@ -1657,13 +1990,57 @@ window.__ModuleLoader__.load({
                 '· QQ 回复：语音可用就发语音；没填 / 没额度 / 鉴权失败时自动发文字。ASR 或乱填模型名会报配置错误。', h('br'),
                 '· 「发到 QQ」按钮把上面这段文字合成后直接发一条语音，用来试通道。'))) : null,
 
-          tab === 'doctor' ? h('div', { className: 'dc-grid two' },
+          tab === 'doctor' ? h('div', { className: 'dc-env' },
+            // 一键安装：整行；步骤横向铺开，一点就展开那一步的日志
+            h('div', { className: 'dc-span-all' },
+              h(Card, {
+                title: '一键安装全部依赖',
+                sub: setupState && setupState.running
+                  ? '正在安装：' + ((setupState.steps || []).find((x) => x.state === 'running') || {}).label
+                  : (setupPlan && setupPlan.every((x) => x.ok) ? '全部就绪' : '按顺序自动装；已就绪的会跳过'),
+                actions: h('div', { className: 'dc-row' },
+                  h(Btn, { icon: 'save', kind: 'primary', disabled: busy['setup-all'] || (setupState && setupState.running), onClick: runAllSetup }, setupState && setupState.running ? '安装中…' : '一键安装全部'),
+                  h(Btn, { icon: 'refresh', onClick: loadSetup }, '刷新')),
+              },
+                h('div', { className: 'dc-note', style: { marginBottom: '8px' } },
+                  '顺序：网速探测 → uv → B站 Python 环境 → dashscope → ffmpeg → yt-dlp →（可选）本地 Qwen3-TTS。',
+                  h('br'), '装每个包之前都会先测网速，自动挑最快的源（国内镜像优先）；点某个步骤可以看它的日志。'),
+                h('div', { className: 'dc-stepgrid' },
+                  (setupState && Array.isArray(setupState.steps) && setupState.steps.length
+                    ? setupState.steps
+                    : (setupPlan || []).map((p) => ({ id: p.id, label: p.label, required: p.required, optional: p.optional, state: p.ok ? 'ok' : 'pending', detail: p.ok ? '已就绪' : '' }))
+                  ).map((row, idx) => {
+                    const state = row.state || 'pending'
+                    const tone = state === 'ok' ? 'ok' : state === 'failed' ? 'warn' : 'neutral'
+                    const text = state === 'ok' ? '就绪' : state === 'running' ? '安装中…' : state === 'failed' ? '失败' : state === 'skipped' ? '跳过' : '未装'
+                    return h('div', {
+                      key: row.id, className: 'dc-stepcard', 'data-state': state, role: 'button', tabIndex: 0,
+                      'aria-label': row.label + '：' + text,
+                      onClick: () => setSetupLogId(setupLogId === row.id ? '' : row.id),
+                      onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSetupLogId(setupLogId === row.id ? '' : row.id) } },
+                    },
+                      h('div', { className: 'dc-step-name' }, (idx + 1) + '. ' + String(row.label || '').replace(/（.*?）/g, '')),
+                      h('div', { className: 'dc-step-meta' },
+                        h(Badge, { tone }, text),
+                        row.ms ? h('span', null, Math.round(row.ms / 1000) + 's') : null,
+                        row.detail ? h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.detail) : null))
+                  })),
+                (() => {
+                  const row = (setupState && Array.isArray(setupState.steps) ? setupState.steps : []).find((x) => x.id === setupLogId)
+                  if (!row) return null
+                  return h('div', null,
+                    h('div', { className: 'dc-row', style: { marginTop: '10px' } },
+                      h('div', { className: 'dc-item-title' }, '日志：' + row.label),
+                      h('div', { style: { flex: 1 } }),
+                      h(Btn, { icon: 'refresh', onClick: () => setSetupLogId('') }, '收起')),
+                    h('pre', { className: 'dc-pre', style: { maxHeight: '220px', marginTop: '6px' } }, row.log || row.hint || row.detail || '（这一步还没有输出）'))
+                })())),
             h(Card, {
               title: '环境体检',
-              sub: doctor ? (doctor.ok ? '核心依赖齐了' : '有缺的，按下面的提示补') : (busy['doctor-check'] ? '体检中…' : '点「重新体检」'),
+              sub: doctor ? (doctor.ok ? '核心依赖齐了' : '有缺的，按提示补') : '点「重新体检」',
               actions: h(Btn, { icon: 'refresh', disabled: busy['doctor-check'] || busy['doctor-install'] || busy['doctor-patch'], onClick: checkDoctor }, busy['doctor-check'] ? '体检中…' : '重新体检'),
             },
-              doctor ? h('div', { className: 'dc-list' },
+              doctor ? h('div', { className: 'dc-checks' },
                 (doctor.checks || []).map((c) => h('div', { key: c.id, className: 'dc-item' },
                   h('span', { className: 'dc-state-dot', 'data-ok': c.ok ? '' : undefined, role: 'img', 'aria-label': c.ok ? '正常' : '有问题' }),
                   h('div', { className: 'dc-item-main' },
@@ -1671,21 +2048,20 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dc-item-sub' }, c.detail + (c.hint ? ' · ' + c.hint : '')),
                     c.command ? h('code', { className: 'dc-code' }, c.command) : null))))
                 : h('div', { className: 'dc-empty' }, busy['doctor-check'] ? '体检中…' : '还没有体检结果'),
-              !doctor ? null : h('div', { className: 'dc-row', style: { marginTop: '12px' } },
+              !doctor ? null : h('div', { className: 'dc-row', style: { marginTop: '12px', flexWrap: 'wrap' } },
                 h(Btn, { icon: 'save', kind: 'primary', disabled: busy['doctor-install'] || busy['doctor-check'] || busy['doctor-patch'], onClick: installDashscope }, busy['doctor-install'] ? '安装中（最多 3 分钟）…' : '安装 dashscope'),
                 (doctor.checks || []).some((c) => c.id === 'yt-dlp' && !c.ok) ? h(Btn, { icon: 'save', disabled: busy.ytdlp, onClick: installYtdlp }, busy.ytdlp ? '安装 yt-dlp 中…' : '安装 yt-dlp') : null,
                 h(Btn, { icon: 'link', disabled: busy['doctor-patch'] || busy['doctor-check'], onClick: patchQqbot }, busy['doctor-patch'] ? '打补丁中…' : '打 QQ 网关补丁'),
                 h(Btn, { icon: 'refresh', disabled: busy['engines-repair'] || busy['doctor-check'], onClick: repairEngines }, busy['engines-repair'] ? '重新挂载中…' : '一键修复内置引擎'),
-                h(Btn, { icon: 'save', disabled: busy['bili-setup'] || busy['doctor-check'], onClick: setupBili }, busy['bili-setup'] ? '配置 B站 环境中…' : '配置 B站 环境'),
-                h('span', { className: 'dc-note' }, '装进上面那个 Python；打补丁只改 QQ 网关，重启后生效。'))),
-            h(Card, { title: '引擎 / 插件', sub: '引擎已内置；QQ 网关单独装；原生依赖看「环境」' },
-              h('div', { className: 'dc-list' },
+                h(Btn, { icon: 'save', disabled: busy['bili-setup'] || busy['doctor-check'], onClick: setupBili }, busy['bili-setup'] ? '配置中…' : '配置 B站 环境'))),
+            h(Card, { title: '引擎 / 插件', sub: '引擎已内置；QQ 网关单独装' },
+              h('div', { className: 'dc-checks' },
                 [
-                  engineRow('agent-md', 'dsh-agent-md · 局部人格 / QQ 绑定', Boolean(agent), '已加载', ''),
+                  engineRow('agent-md', 'dsh-agent-md · 项目人格 / QQ 绑定', Boolean(agent), '已加载', ''),
                   engineRow('bili-scroll', 'dsh-bili-scroll · B站 值班', Boolean(bili), '已加载', ''),
                   engineRow('world', 'dsh-world · QQ 专属记忆', Boolean(world), '已加载', ''),
                   engineRow('meme', 'dsh-meme · 表情包', Boolean(meme), meme ? 'v' + (meme.pluginVersion || '?') : (memeStatus === 'idle' || memeStatus === 'loading' ? '打开「表情包」页后检测' : '没装/没加载'), ''),
-                  { id: 'storyboard', label: 'dsh-video-storyboard · 视频分镜（QQ 分享的 B站 视频）', ok: Boolean(videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed), detail: videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed ? (videoInfo.storyboard.bundled ? '已内置 v' + videoInfo.storyboard.version : '已单独安装 v' + videoInfo.storyboard.version) : (videoInfo ? '没装' : '打开「B站」页后检测'), command: '' },
+                  { id: 'storyboard', label: 'dsh-video-storyboard · 视频分镜', ok: Boolean(videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed), detail: videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed ? (videoInfo.storyboard.bundled ? '已内置 v' + videoInfo.storyboard.version : '已单独安装 v' + videoInfo.storyboard.version) : (videoInfo ? '没装' : '打开「B站」页后检测'), command: '' },
                   { id: 'qq', label: 'QQ 网关（companionQq）', ok: qqServiceOk, detail: mem && mem.qqService ? (mem.qqService.available ? '服务已提供' : '服务没提供') : '没检测到', command: 'dsh plugin --profile web add @tencent-connect/dsh-qqbot@latest' },
                   { id: 'qq-patch', label: 'QQ 网关补丁（companionQq / 语音）', ok: Boolean(mem && mem.qqbotPatch && mem.qqbotPatch.patched), detail: mem && mem.qqbotPatch ? (mem.qqbotPatch.patched ? '已打（' + (mem.qqbotPatch.version || '') + '）' : (mem.qqbotPatch.found ? (mem.qqbotPatch.error || '未打') : '没装 QQ 网关')) : '等待检测', command: '' },
                 ].map((c) => h('div', { key: c.id, className: 'dc-item' },
@@ -1694,7 +2070,7 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dc-item-title' }, c.label),
                     h('div', { className: 'dc-item-sub' }, c.detail),
                     c.ok ? null : (c.command ? h('code', { className: 'dc-code' }, c.command) : null))))),
-              h('div', { className: 'dc-note', style: { marginTop: '10px' } }, '人格、B站、记忆、表情包、视频分镜的宿主核心已内置在本包 vendor/ 里；没单独安装时自动挂载，装了则直接用你的。QQ 网关仍单独安装，本包只自动打 companion 补丁。'))) : null,
+              h('div', { className: 'dc-note', style: { marginTop: '10px' } }, '人格、B站、记忆、表情包、视频分镜随本插件提供；QQ 网关单独安装，本插件会自动打补丁。'))) : null,
 
           tab === 'about' ? h('div', { className: 'dc-grid two' },
             h(Card, { title: 'dsh-chat-comprehension', sub: '把几套东西收成一个入口' },

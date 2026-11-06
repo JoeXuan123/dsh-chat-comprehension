@@ -71,11 +71,47 @@
           "new": "    // companion-patch:v2 cards —— QQ 小程序卡片（B站 分享等）补上视频链接。\n    // 放在访问控制之后：被拦下的消息不会走到这里，也就不会替陌生人去解短链。\n    bot.use(async (mCtx, next) => {\n        try {\n            const cards = ctx && typeof ctx.get === 'function' ? ctx.get('companionCards') : null;\n            const msg = mCtx.message;\n            if (cards && typeof cards.expand === 'function' && msg) {\n                const extra = await cards.expand(msg);\n                if (typeof extra === 'string' && extra.trim() !== '') {\n                    msg.content = (msg.content ? String(msg.content) + '\\n' : '') + extra;\n                }\n            }\n        }\n        catch (err) {\n            logger.warn(`im-qqbot: companion card expand failed: ${err instanceof Error ? err.message : String(err)}`);\n        }\n        await next();\n    });\n    // 4. 群历史缓冲"
         }
       ]
+    },
+    {
+      "file": "session/session-manager.js",
+      "v1Markers": [
+        "companionWorkspace"
+      ],
+      "steps": [
+        {
+          "group": "v3",
+          "old": "export class SessionManager {",
+          "new": "/** dsh-chat-comprehension：按 QQ 会话（peerKey）指定工作区；没配就返回空串 */\nfunction companionWorkspace(peerKey) {\n    try {\n        if (typeof process.getBuiltinModule !== 'function') return '';\n        const fs = process.getBuiltinModule('node:fs');\n        const os = process.getBuiltinModule('node:os');\n        const path = process.getBuiltinModule('node:path');\n        const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');\n        const map = JSON.parse(fs.readFileSync(path.join(home, 'agents', 'chat-workspaces.json'), 'utf8'));\n        const value = typeof peerKey === 'string' ? map[peerKey] : '';\n        return typeof value === 'string' ? value : '';\n    }\n    catch {\n        return '';\n    }\n}\nexport class SessionManager {"
+        },
+        {
+          "group": "v3",
+          "old": [
+            "                cwd: this.config.cwd || process.cwd(),",
+            "                cwd: this.workspaceDir(),"
+          ],
+          "new": [
+            "                cwd: companionWorkspace(key) || this.config.cwd || process.cwd(),",
+            "                cwd: companionWorkspace(key) || this.workspaceDir(),"
+          ]
+        },
+        {
+          "group": "v3",
+          "old": [
+            "                        cwd: this.config.cwd || process.cwd(),",
+            "                        cwd: this.workspaceDir(),"
+          ],
+          "new": [
+            "                        cwd: companionWorkspace(key) || this.config.cwd || process.cwd(),",
+            "                        cwd: companionWorkspace(key) || this.workspaceDir(),"
+          ]
+        }
+      ]
     }
   ],
   "versions": [
     "0.5.3",
     "0.5.4",
     "0.5.5"
-  ]
+  ],
+  "level": 3
 }

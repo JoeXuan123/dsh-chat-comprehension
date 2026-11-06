@@ -1,154 +1,136 @@
 # dsh-chat-comprehension · 陪伴套件
 
-基于dsh-bili-scroll dsh-agent-md dsh-memory dsh-vidio-story dsh-meme五个插件融合开发的养鱼/聊天/谈恋爱的功能最丰富的插件
-给 DeepSeek Harness 一个「一个入口」的陪伴层：**局部人格 + QQ 联动 + 专属记忆 + B站 值班**。
-左侧栏只有一个图标「陪伴」；设置弹层里不再出现三个插件各自那一页。
+给 DeepSeek Harness 的一个「一个入口」的陪伴层：**项目人格 + QQ 联动 + 专属记忆 + B站 值班 + 表情包 + 语音**。
+左侧栏只有一个图标「陪伴」，点开就是一整页设置，不用在好几个插件各自的页面之间来回找。
 
-> 当前是 **0.3.2**（待验收）：五个引擎的宿主核心全部内置在本包 `vendor/`；**只装这一个包**就有效果，不会再装/依赖别的引擎插件。B站 venv 会在挂载后自动配置。读图直接用主模型的 `read_image`，不再内置 describe_image。QQ 网关仍单独安装（本包只自动打 companion 补丁）。
-> 发布到 npm 后，安装只需要一条：`dsh plugin --profile web add dsh-chat-comprehension`。
+> 版本 **0.3.5**：人格、B站、记忆、表情包、视频分镜的宿主代码都已随本插件提供，只装这一个包就能用。
+> QQ 网关（`@tencent-connect/dsh-qqbot`）需要单独安装，本插件会自动为它打上联动补丁。
 
-## 页面里有什么
-
-左侧栏图标 → 一整页：
-
-| 页签 | 内容 |
-| --- | --- |
-| 总览 | 四个状态（B站 登录 / QQ 绑定 / 记忆 / 值守）、今天挑到几条、最近日志、报告路径 |
-| 人格 | **只做局部人格**：按项目目录编辑、按模板新建、打开原文件；全局人格已删除 |
-| 对话与 QQ | 本项目对话列表、新建/打开、把选中的对话接到 QQ、解除绑定、QQ 机器人扫码绑定 |
-| 记忆 | 世界引擎状态、参与记忆的对话数、最近轮数、**记忆镜像**（可直接读） |
-| B站 | 扫码登录、自动时间（峰谷 + 自定义时间点 + 联网校时）、关注来源与人数、人格/记忆开关、额外要求、每天条数、私信互通/读图、现在跑一轮、日志与报告 |
-| 表情包 | dsh-meme 状态、AI 斗图开关、图库管理入口 |
-| 语音 | 云端 Qwen-TTS / Sambert、本地 Qwen3-TTS / vLLM / OpenAI 兼容 / GPT-SoVITS / CosyVoice / Fish / 自定义 HTTP、试听、发到 QQ |
-| 环境 | 逐项体检（Node/Python/dashscope/uv/venv/ffmpeg/yt-dlp/SILK/QQ 补丁/内置引擎），缺什么、命令是什么都写出来；有「一键修复内置引擎」重新挂载 |
-| 关于 | 版本、许可、上游署名、发布命令 |
-
-## 人格与提示词：只留一处会生效
-
-- 人格 **只写局部**（项目目录里那一份）；**全局人格已删除**：没有界面、没有文件，也不再注入。
-- 删掉了会跟使用者填写内容打架的提示词：
-  - `dsh-world` 的世界人设与「数字生命 / 完整权限」世界提示词（留空）；
-  - `dsh-bili-scroll` 章程里「本鱼 / 本鲸 / 主人 / 人家」「俏皮话」「别老板着脸」等风格设定；
-  - B站 提示词里「私信不要写某套自称」这类风格指令。
-- 保留的是**任务章程**（怎么读字幕、怎么发私信、日报格式、安全边界）——它不决定性格。
-- B站 值班轮的人设来源：**「人格」页的性格/语气**（会自动丢掉聊天专用的「（动作）+ 1–3 句」输出格式，避免冲掉日报格式）；
-  你在「B站」页填的「额外要求」排在它之后。
-
-## 记忆：只作用在 QQ 那个对话
-
-- 只有 **QQ 当前绑定的那个对话**会注入记忆；历史对话只作为“以前说过的话”被读，不再写入。
-- 镜像在 `.dsh/agents/qq-memory.md`，页面「记忆」页签里可以直接看。
-- 别的对话既不读也不写这份记忆。
-
-## QQ
-
-- 保留现有的 `@tencent-connect/dsh-qqbot` 网关；不再用 dsh-world 自带的 qq-bridge。
-- 页面「对话与 QQ」里有扫码绑定入口（用 QQ 机器人自己的绑定流程）；绑定状态与当前接在哪个对话都能看到。
-
-## 安装（发布后）
+## 安装
 
 ```bash
 dsh plugin --profile web add dsh-chat-comprehension
 ```
 
-本包已经内置五个引擎的宿主核心与资产（`dsh-agent-md`、`dsh-bili-scroll`、`dsh-world`、`dsh-meme`、`dsh-video-storyboard`），**不需要另外安装它们**；
-插件加载时自动挂载。已经单独安装的引擎会优先用你那份（可选），不会重复挂载。
+装好重启一次 DSH，左侧栏出现「陪伴」图标。
 
-仍需单独准备的是：
-
-- `@tencent-connect/dsh-qqbot`（QQ 网关；本包只自动打 companion 补丁）；
-- 原生工具：ffmpeg / yt-dlp（视频分镜用）、dashscope（Sambert 用）、uv；
-- 你自己的 TTS Key（不启用语音就发文字）。
-
-内置引擎的 host 代码在 `vendor/`；各引擎自带的设置页/客户端不再加载，统一由本页面接管。
-
-## 开发（本机）
+可选、但常见的配套：
 
 ```bash
-# 本机是 link 安装，改完源码刷新页面即可
-~/.dsh/plugins/dsh-chat-comprehension/        # 本包
-~/.dsh/plugins/dsh-agent-md/         # 局部人格 + QQ 绑定
-~/.dsh/plugins/dsh-bili-scroll/      # B站 值班
-~/.dsh/plugins/dsh-world/            # 记忆引擎
+dsh plugin --profile web add @tencent-connect/dsh-qqbot   # 需要 QQ 对话时才装
 ```
 
-- 宿主半：`lib/index.js`（只读聚合：`/api/companion/state`）。
-- 浏览器半：`client.js`（主侧栏图标 + 页面；不依赖构建工具）。
-- 三个引擎的设置页已从各自 client 里摘掉；功能都在这里。
+原生工具（ffmpeg / yt-dlp / dashscope / uv）不用手工找，「环境」页有「一键安装全部依赖」。
+
+## 页面里有什么
+
+| 页签 | 内容 |
+| --- | --- |
+| 总览 | B站 登录 / QQ 绑定 / 记忆 / 值守四个状态，今天挑到几条、最近日志、报告路径 |
+| 人格 | 按项目目录写人格、按模板新建、打开原文件；QQ 的私聊和每个群还能各写一份 |
+| 对话与 QQ | 默认模型（全局）、QQ 绑定与扫码、本项目对话列表、每个 QQ 会话的专属人格与模型 |
+| 记忆 | 记忆引擎状态、参与记忆的对话数、最近轮数、记忆镜像 |
+| B站 | 扫码登录、自动时间（峰谷 / 自定义时间点 / 联网校时）、关注什么、值班模型、私信互通、每天条数、立即跑一轮、日志与报告 |
+| 表情包 | 表情包状态、AI 斗图开关、图库管理入口 |
+| 语音 | 云端 Qwen-TTS / Sambert，本地 Qwen3-TTS / vLLM / OpenAI 兼容 / GPT-SoVITS / CosyVoice / Fish / 自定义 HTTP，试听、发到 QQ |
+| 环境 | 一键安装全部依赖（带网速自适应与每步进度）、逐项体检、一键修复内置引擎 |
+| 关于 | 版本、许可、上游署名 |
+
+## 人格：三种层级，互不打架
+
+1. **项目人格**：`~/.dsh/agents/projects/<项目>.md`，进这个项目生效。
+2. **QQ 会话人格**：`~/.dsh/agents/chats/<peer>.md`，只对某个私聊或某个群生效，优先于项目人格。
+3. **QQ 绑定会话**：把网页里的某个对话接到 QQ 后，这个对话本身继续用它的项目人格。
+
+人格只决定语气、称呼与行事风格，不改变安全规则和事实；拿不准的事以事实为准。
+
+## 模型：一处默认，多处可覆盖
+
+- **默认模型（全局）**：在「对话与 QQ」页选一次，QQ 消息和 B站 值班都会用它。
+- **每个 QQ 会话**可以单独指定模型（只有那个会话变，其他不受影响）。
+- **B站 值班**可以单独指定模型，与 QQ、网页默认互不干扰。
+- 三处都可以留空，留空就跟随上一层。
+
+## 一键安装依赖（顺序固定）
+
+「环境」页有「一键安装全部依赖」，按下面的顺序执行；已经就绪的步骤会跳过，
+每一步都有状态、耗时和日志（日志在 `~/.dsh/companion/setup.log`）：
+
+| 顺序 | 依赖 | 作用 | 必需 |
+| --- | --- | --- | --- |
+| 1 | 网速探测 | 测各个镜像的速度，选出最快的源 | 自动 |
+| 2 | `uv` | 建 Python 环境、装 Python 包（没有会自动下载） | 是 |
+| 3 | B站 Python 环境（venv + MCP 依赖） | B站 值班、私信、扫码登录、转写 | 用 B站 就要 |
+| 4 | `dashscope` | Sambert 语音 | 否 |
+| 5 | `ffmpeg` | 视频分镜、音频转码 | 否 |
+| 6 | `yt-dlp` | 视频分镜拉 B站 视频 | 否 |
+| 7 | 本地 Qwen3-TTS | 本地语音（要下模型） | 否 |
+
+顺序的原因：第 3 步要用第 2 步建的环境，第 4 步要装进第 3 步的环境，第 6 步优先用第 2 步的 `uv tool`。
+
+**网速自适应**：装 Python 包前先测 PyPI 官方与清华 / 中科大 / 阿里云镜像的
+「响应时间 + 吞吐」，国内镜像能用就优先国内；外网明显更快（>2.5 倍）才走外网。
+选中的源和速度会写在步骤详情里，一个源失败会自动换下一个。
+`ffmpeg` 包管理器装不上时，会改用带 GitHub 加速镜像的静态构建。
+
+**一次装成的保障**：每一步装完都会真的 `import` 验一遍（不是只看退出码），
+验证不过就换镜像重试；已经就绪的步骤直接跳过，不重复下载。
+
+三个平台都支持：Windows 用 `winget`，macOS 用 `brew`，Linux 用 `apt-get`；自动装不上时会显示手动命令。
+
+## 每个 QQ 对话可以指定工作区
+
+人格是按工作区（会话目录）注入的。不同 QQ 私聊 / 不同群如果都落在同一个目录，就会共用同一份人格。
+现在每个 QQ 会话可以单独指定工作区：
+
+- 页面「对话与 QQ」→ 每个会话卡里的「这个会话跑在哪个工作区」；
+- 选定后写进 `~/.dsh/agents/chat-workspaces.json`；
+- QQ 网关建新会话时会用这个目录（补丁 v3），于是读的是**那个工作区的人格**；
+- 新对话也在这个工作区里创建。
+
+⚠️ 已经存在的 QQ 会话不会自动搬家：改完需要重启一次 DSH（或在 QQ 里让它开一个新会话）才生效。
+
+## 记忆：只作用在 QQ 那个对话
+
+- 只有 QQ 当前绑定的那个对话会注入记忆；较早的对话只作为「以前说过的话」被读取。
+- 镜像在 `~/.dsh/agents/qq-memory.md`，「记忆」页可以直接看。
+- 别的对话既不读也不写这份记忆。
+
+## 语音
+
+- 云端：阿里云百炼 Qwen-TTS、Sambert；或任何 OpenAI 兼容的 `/audio/speech` 端点。
+- 本地：自带 Qwen3-TTS 小服务（CUDA / Apple MPS / CPU 自动选），也支持 vLLM-Omni、GPT-SoVITS、CosyVoice、Fish-Speech 和自定义 HTTP。
+- QQ 回复：语音可用就发语音，失败自动回退文字；没填 Key 或没开语音就发文字。
 
 ## 微信 / QQ 里直接发的表情包为什么看不到
 
-**看不到，这是平台格式限制，不是插件缺工具，也不是主模型不支持图片。**
+**看不到，是平台格式限制，不是插件缺工具，也不是模型不支持图片。**
 
-- 微信、QQ 聊天里的“表情包/贴纸”是各自**专有的表情格式**（不是标准 PNG / JPEG / GIF / WebP 文件）。
-  客户端发出去的是一个专有编码 / 资源 ID，服务端不会把原始图片字节交给机器人；
-  DSH 的 `read_image` 拿不到可解码的图片，主模型自然也无图可看。
-- 没有任何本地/插件方法能从这种专有格式里“还原”出图片字节；也没有办法让模型直接读它。
+- 微信、QQ 聊天里的「表情包 / 贴纸」是各自专有的表情格式（不是标准 PNG / JPEG / GIF / WebP 文件）。
+  客户端发出去的是专有编码或资源 ID，服务端不会把原始图片字节交给机器人，
+  所以 `read_image` 拿不到可解码的图片，模型也无图可看。
+- 没有任何本地或插件方法能从这种专有格式还原出图片字节。
 
-**能看的**：
+能看的：
 
-- 普通图片、截图、照片（标准 PNG / JPEG / GIF / WebP）→ 直接 `read_image` 让主模型看。
-- B站 / QQ 的 **dsh-meme 表情包库**（标准图片格式）→ `send_meme` / 表情包页可以发、可以看。
-- 想让主模型“看见”微信/QQ 表情包里的内容 → 只能让发送方改发**标准图片**（截图、另存为 PNG），
-  或把表情包先保存成本地标准图片文件再发。
+- 普通图片、截图、照片（PNG / JPEG / GIF / WebP）→ 直接让模型看。
+- 表情包库里的图（标准图片格式）→ 「表情包」页可以发、可以看。
+- 想让模型看见微信 / QQ 表情包里的内容，只能让发送方改发标准图片（截图、另存为 PNG）。
 
-**换句话说**：不是“读图能力”不够，是那张图根本没有以图片的形式到达 DSH。
+## 数据放在哪
+
+| 内容 | 位置 |
+| --- | --- |
+| 项目人格 | `~/.dsh/agents/projects/<项目>.md` |
+| QQ 会话人格 | `~/.dsh/agents/chats/<peer>.md` |
+| QQ 会话工作区 | `~/.dsh/agents/chat-workspaces.json` |
+| QQ 会话模型 | `~/.dsh/agents/chat-models.json` |
+| 默认模型（全局） | `~/.dsh/agents/companion-model.json` |
+| 记忆镜像 | `~/.dsh/agents/qq-memory.md` |
+| B站 值班 | `~/.dsh/bili-duty/`（配置、日志、报告、venv） |
+| 语音设置 | `~/.dsh/agents/companion-tts.json`（Key 只存本机，不回显） |
+| 安装日志 | `~/.dsh/companion/setup.log` |
 
 ## 许可
 
-`dsh-chat-comprehension` 以 **MIT** 发布；上游项目的版权与许可见 [NOTICE.md](./NOTICE.md)。
-
-## QQ 网关（可选，需单独安装）
-
-`dsh-chat-comprehension` **不会**把 `@tencent-connect/dsh-qqbot` 一起装进来：它在
-`peerDependencies` 里只是可选 peer，`cordis.patch.yml` 也只插入聚合入口这一行。
-
-需要 QQ 的能力时，请单独安装 0.5.3 / 0.5.4 / 0.5.5：
-
-```bash
-dsh plugin --profile web add @tencent-connect/dsh-qqbot@0.5.5
-```
-
-插件加载时会自动扫描 `~/.dsh/profiles/*/node_modules/@tencent-connect/dsh-qqbot`：
-
-- 发现 **0.5.3 / 0.5.4 / 0.5.5** → 自动打上补丁（0.5.5 的 `lib/gateway/` 和 0.5.3 的 `dist/gateway/` 都支持）（数据在 `lib/qqbot-0.5.3-patches.json`）：
-  - v1：`companionQq` 服务、语音回复、关流式；
-  - v2：语音按 SILK 发（QQ 原生格式）、QQ 小程序卡片（B站 分享）补上视频链接（在访问控制之后）；
-  - 每个文件第一次改动前留 `*.companion-orig` 备份，改完做 `node --check`，不过就整份还原；
-- 已经打过的步骤 → 跳过（可以反复跑）；
-- 其他版本 → 不硬改，页面「环境」里明确提示只适配 0.5.3 / 0.5.4 / 0.5.5；
-- QQ 网关重装/升级覆盖了补丁 → 下次启动自动补回来。
-
-打完补丁需要**重启一次 DSH** 才会加载到打过补丁的 qqbot 模块。页面「环境」里有
-「QQ 网关 companion 补丁」状态和「打 QQ 网关补丁」按钮；「对话与 QQ」页也会显示补丁状态。
-
-## QQ 分享的 B站 视频（需要 dsh-video-storyboard）
-
-- 对方在 QQ 里分享 B站 视频时，QQ 交给机器人的是一张小程序卡片，正文里没有链接。网关补丁 v2 会读卡片数据，
-  找出 b23.tv 短链 / BV 号（短链只在 B站 自己的域名之间跳转解开），把「视频链接：…」补进这条消息。
-- 机器人再用 [dsh-video-storyboard](https://github.com/SAOS-3624/dsh-video-storyboard)（独立插件，MIT）的 `video_storyboard` 去看画面和台词。
-  它要 ffmpeg 和 yt-dlp；「环境」页有一键装 yt-dlp。
-- 「B站」页的「用 B站 专用号的登录看高清」默认关（匿名最高 480P，分镜够用）。打开时把专用号登录写成一份只给分镜用的
-  cookies 文件（权限 600），并在 `~/.dsh/video.json` 里指过去；关掉就删。你自己在 video.json 配过 cookies 的话不会动它。
-- 最近收到的一张卡片会留在 `~/.dsh/agents/qq-last-card.json`（不含 QQ 号），方便核对字段。
-
-## 本地语音模型
-
-「语音」页的本地预设（不用 Key）：
-
-| 预设 | 接口 |
-|---|---|
-| 本地 Qwen3-TTS（自带小服务） | 插件自己装环境（`~/.dsh/tts-qwen3`）、下模型（默认 ModelScope）、起 OpenAI 兼容服务；CUDA / Apple MPS / CPU 自动选 |
-| 本地 Qwen3-TTS（vLLM-Omni） | `vllm serve Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice --omni`，Linux + NVIDIA |
-| 本地 OpenAI 兼容 | 任何 `POST /v1/audio/speech`（mlx-audio、Kokoro-FastAPI、LocalAI…） |
-| GPT-SoVITS | `api_v2.py` 的 `POST /tts` |
-| CosyVoice | 自带 FastAPI 的 `/inference_sft`（裸 PCM） |
-| Fish-Speech | `POST /v1/tts` |
-| 自定义 HTTP | 地址 + JSON 模板（`{{text}}` 等占位），回音频或 JSON 里的 base64 / 地址 |
-
-虚拟机或另一台电脑上的服务：把地址换成那台机器的局域网 IP，用「测试连接」先看通不通。
-
-**角色声音（克隆）**：上传 3–30 秒某个角色的声音（最好带原文），用 Qwen3-TTS Base 模型直接模仿，不用训练；
-存在 `~/.dsh/tts-qwen3/voices/`。真正的微调训练要 NVIDIA 显卡和几十分钟录音，暂未放进页面。
-
-发到 QQ 的语音会先用 [silk-wasm](https://github.com/idranme/silk-wasm)（MIT，可选依赖）转成 SILK；转不了照旧发 WAV。
+MIT。上游项目的版权与许可见 [NOTICE.md](./NOTICE.md)。

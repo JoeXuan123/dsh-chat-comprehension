@@ -101,6 +101,10 @@ export const Config = !z ? undefined : z.object({
   focusTopics: z.string().default('').extra('volatile', true),
   /** 人设来源：「人格」页（dsh-agent-md）的性格/语气 */
   personaFromPage: z.boolean().default(true).extra('volatile', true),
+  /** 值班轮用的 provider（留空 = 跟当前默认模型） */
+  roundProvider: z.string().default('').extra('volatile', true),
+  /** 值班轮用的 model（留空 = 跟当前默认模型） */
+  roundModel: z.string().default('').extra('volatile', true),
   /** 「人格」页对应的项目目录 */
   personaCwd: z.string().default('/home/aaa/文档/ds HARNESS').extra('volatile', true),
   /** 「别像 AI」那段文字（使用者自己写；留空就不加） */
@@ -266,7 +270,7 @@ function reportMeta() {
     personaPrompt: '',
     perDay: 5, peakValley: false, noon: true, night: true, autoComment: false, transcribe: false, asrModel: 'small',
     dmMode: 'only', dmUid: 0,
-    keywords: [], commentPerRound: 1, mentionName: '', pythonPath: 'python', dshBin: '', headlessProfile: 'headless', overlayMcp: true, workspace: '', reportLevel: 'full', replyToComments: false, replyPerRound: 1, favFolderId: 0,
+    keywords: [], roundProvider: '', roundModel: '', commentPerRound: 1, mentionName: '', pythonPath: 'python', dshBin: '', headlessProfile: 'headless', overlayMcp: true, workspace: '', reportLevel: 'full', replyToComments: false, replyPerRound: 1, favFolderId: 0,
     customTimes: '', timeSync: true, focusFollowings: true, focusLimit: 12, focusTopicsEnabled: false, focusTopics: '', personaFromPage: true, personaCwd: '/home/aaa/文档/ds HARNESS', extraPrompt: '', memoryExcerpt: true,
   }
   const normalize = (src, base) => {
@@ -964,7 +968,7 @@ function reportMeta() {
   tool({
     name: 'bili_config',
     description: '读 / 改「刷B站」的设置。不给 `patch` 就是读；给了就改（只认 schema 里的字段）。\n'
-      + '例：`{"perDay":5,"peakValley":true,"noon":true,"night":true,"autoComment":false,"transcribe":false,"keywords":["DeepSeek Harness"]}`；'
+      + '例：`{"perDay":5,"peakValley":true,"noon":true,"night":true,"autoComment":false,"transcribe":false,"keywords":["技术评测"]}`；'
       + '私信投递：`{"dmMode":"only","dmUid":12345678}`（dmMode = off / only / both）。',
     parameters: { patch: { type: 'object', additionalProperties: true, description: '要改的字段（可省）' } },
     async execute(args) {
@@ -1508,8 +1512,11 @@ function reportMeta() {
     //    ⇒ overlay 里补一条 agent-default-model，**优先跟随用户当前选的模型**；拿不到就不写（保持原行为）✓
     try {
       const sel = ctx.get('agentDefaultModel')?.currentSelection?.() ?? null
-      const selProvider = sel?.provider ?? sel?.providerId
-      const selModel = sel?.model ?? sel?.modelId
+      // ⭐ 2026-11-07（用户要求）：值班轮可以有自己独立的模型，和 QQ / 网页默认互不干扰。
+      const cfgProvider = String(cfg.roundProvider || '').trim()
+      const cfgModel = String(cfg.roundModel || '').trim()
+      const selProvider = cfgProvider !== '' ? cfgProvider : (sel?.provider ?? sel?.providerId)
+      const selModel = cfgModel !== '' ? cfgModel : (sel?.model ?? sel?.modelId)
       if (selProvider && selModel) {
         yml.push(
           '- id: agent-default-model',
@@ -2703,7 +2710,7 @@ function reportMeta() {
       out.steps.push('登录有效')
     } catch (e) { out.error = '登录检查失败：' + (e?.message ?? e); return out }
     try {
-      const s = await call('bili_search', { keyword: 'DeepSeek Harness', num: 3 })
+      const s = await call('bili_search', { keyword: 'B站', num: 3 })
       const t = typeof s === 'string' ? s : JSON.stringify(s)
       out.sample = t.slice(0, 160)
       out.steps.push('能搜到东西')
@@ -2745,6 +2752,8 @@ function reportMeta() {
       focusFollowings: Boolean(cfg.focusFollowings),
       focusCount: focusCache.list.length,
       personaFromPage: true,
+      roundProvider: String(cfg.roundProvider || ''),
+      roundModel: String(cfg.roundModel || ''),
       personaChars: (() => { try { return personaPageText().length } catch { return 0 } })(),
       personaCwd: cfg.personaCwd,
       memoryExcerpt: Boolean(cfg.memoryExcerpt),
@@ -2838,7 +2847,7 @@ function reportMeta() {
       for (const k of ['perDay', 'peakValley', 'noon', 'night', 'autoComment', 'transcribe', 'asrModel',
         'commentPerRound', 'mentionName', 'dmMode', 'dmUid',
         'keywords', 'pythonPath', 'dshBin', 'headlessProfile', 'workspace', 'reportLevel', 'replyToComments', 'replyPerRound', 'personaPrompt', 'dmWatch', 'dmWatchMinutes', 'dmReplyPerDay', 'dmOwnerUid',
-        'customTimes', 'timeSync', 'focusFollowings', 'focusLimit', 'focusTopicsEnabled', 'focusTopics', 'personaFromPage', 'personaCwd', 'extraPrompt', 'memoryExcerpt',
+        'customTimes', 'timeSync', 'focusFollowings', 'focusLimit', 'focusTopicsEnabled', 'focusTopics', 'roundProvider', 'roundModel', 'personaFromPage', 'personaCwd', 'extraPrompt', 'memoryExcerpt',
         'dmWatch', 'dmWatchMinutes', 'dmReplyPerDay', 'dmOwnerUid', 'dmReadImages', 'dmVisionModel']) {
         if (k in body) patch[k] = body[k]
       }

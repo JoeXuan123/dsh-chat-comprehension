@@ -43,6 +43,17 @@ import {
   writeTextFile,
 } from './persona.js'
 import { bindQqPeer, parsePeerKey, qqStatus, unbindQqPeer } from './qq.js'
+import {
+  composeChatPersona,
+  listChats,
+  readChatPersona,
+  removeChatPersona,
+  resolveChatPersonaForSession,
+  saveChatPersona,
+  syncChatRegistry,
+} from './chat-persona.js'
+import { chatModelForSession, globalModel, listChatModels, readChatModels, removeChatModel, saveChatModel } from './chat-models.js'
+import { chatWorkspaceOf, listChatWorkspaces, saveChatWorkspace } from './chat-workspaces.js'
 
 export const name = 'agent-md'
 
@@ -64,6 +75,9 @@ const DEFAULT_CONFIG = {
   enabled: true,
   includeGlobal: false,
   projectPersonaEnabled: true,
+  // 按 QQ 会话分开的人格 / 模型（2026-11-07）
+  chatPersonaEnabled: true,
+  chatModelEnabled: true,
   localNames: ['AGENT.md'],
   showInSettings: true,
 }
@@ -124,6 +138,8 @@ function loadConfig() {
     // 全局人格已移除：无论旧配置写什么，都强制不注入。
     config.includeGlobal = false
     if (typeof parsed.projectPersonaEnabled === 'boolean') config.projectPersonaEnabled = parsed.projectPersonaEnabled
+    if (typeof parsed.chatPersonaEnabled === 'boolean') config.chatPersonaEnabled = parsed.chatPersonaEnabled
+    if (typeof parsed.chatModelEnabled === 'boolean') config.chatModelEnabled = parsed.chatModelEnabled
     if (typeof parsed.showInSettings === 'boolean') config.showInSettings = parsed.showInSettings
     if (Array.isArray(parsed.localNames)) {
       const names = parsed.localNames.filter((n) => typeof n === 'string' && n.trim() !== '' && !n.includes('/') && !n.includes('\\') && !n.includes('..'))
@@ -374,6 +390,20 @@ export function apply(ctx) {
           if (!config.enabled) return ''
           const cwd = context?.agent?.session?.header?.cwd
           const resolvedCwd = typeof cwd === 'string' ? cwd : ''
+          const sessionId = String(context?.agent?.id || context?.agent?.session?.id || '')
+          // 这个会话是 QQ 接进来的、并且单独写了人格 ⇒ 用它（替代项目人格），不同群/私聊互不干扰
+          if (config.chatPersonaEnabled !== false && sessionId !== '') {
+            try {
+              const chat = resolveChatPersonaForSession(sessionId)
+              if (chat !== null) {
+                const text = composeChatPersona(chat)
+                if (text !== '') {
+                  recordInjection({ at: new Date().toISOString(), cwd: resolvedCwd, sessionId, chatPeer: chat.peerKey, chars: text.length, sources: [{ label: 'QQ 会话', path: chat.path, chars: chat.chars, kind: 'chat' }] })
+                  return text
+                }
+              }
+            } catch { /* 会话人格坏了不能影响项目人格 */ }
+          }
           const composed = composePersona({ cwd: resolvedCwd, config })
           // 留痕：这一回合到底注入了什么（文本没变就不重复记）
           if (composed.text !== '') {
@@ -392,6 +422,30 @@ export function apply(ctx) {
       throw error
     }
   }, 'dsh-agent-md: persona context')
+
+  // ---- 1b. 按 QQ 会话指定模型（agent 创建时应用一次，只影响这个会话） ----------
+  ctx.effect(() => {
+    const handler = ({ agent }) => {
+      try {
+        if (!config.chatModelEnabled || config.enabled === false) return
+        const sessionId = String(agent?.id || '')
+        if (sessionId === '') return
+        // 会话专属模型优先；否则用「默认模型（全局）」——这样 QQ 的私聊/群也跟着全局走
+        const wanted = chatModelForSession(sessionId) || globalModel()
+        if (wanted === null) return
+        const current = typeof agent.model?.current === 'function' ? agent.model.current() : undefined
+        if (current !== undefined && current.provider === wanted.provider && current.model === wanted.model) return
+        agent.model.select(wanted.reasoningEffort === undefined
+          ? { provider: wanted.provider, model: wanted.model }
+          : { provider: wanted.provider, model: wanted.model, reasoningEffort: wanted.reasoningEffort })
+        console.log(`[agent-md] 会话 ${sessionId.slice(0, 20)}… 使用指定模型 ${wanted.provider}/${wanted.model}`)
+      } catch (error) {
+        console.warn('[agent-md] 应用会话模型失败：' + String((error && error.message) || error))
+      }
+    }
+    const off = ctx.on('agent/created', handler)
+    return typeof off === 'function' ? off : () => {}
+  }, 'dsh-agent-md: chat model per session')
 
   // ---- 2. 同源 API（仅网页宿主有 webServer；headless 宿主跳过） ------------
   // webServer 是可选依赖：它只服务设置页。cordis 里没写进 inject 的服务，ctx.get 与
@@ -681,6 +735,60 @@ export function apply(ctx) {
         // 网关（@tencent-connect/dsh-qqbot）只有在**本进程**里跑，才能和网页
         // 共享同一个 live agent：QQ 消息进这个对话、这个对话的回复再发回 QQ。
         // 绑定关系落在网关自己的 prefs（~/.dsh-qqbot/model-prefs.json）里。
+        // ---- 按 QQ 会话分开的人格 / 模型（2026-11-07）----
+        if (route === '/chats' && req.method === 'GET') {
+          syncChatRegistry()
+          const providers = (() => {
+            try {
+              const list = typeof ctx.llm?.listProviders === 'function' ? ctx.llm.listProviders() : []
+              return (Array.isArray(list) ? list : []).map((p) => ({ id: p.id ?? p.provider ?? p.name ?? '', label: p.label ?? p.name ?? p.id ?? '' }))
+            } catch { return [] }
+          })()
+          const models = {}
+          for (const p of providers) {
+            try {
+              const list = await (typeof ctx.llm?.listModels === 'function' ? ctx.llm.listModels(p.id) : [])
+              models[p.id] = (Array.isArray(list) ? list : []).map((m) => ({ id: m.id ?? m.model ?? '', label: m.label ?? m.name ?? m.id ?? '' }))
+            } catch { models[p.id] = [] }
+          }
+          return sendJson(res, 200, {
+            enabled: config.chatPersonaEnabled !== false,
+            modelEnabled: config.chatModelEnabled !== false,
+            chats: listChats().map((c) => ({ ...c, cwd: chatWorkspaceOf(c.peerKey) })),
+            models: listChatModels(),
+            workspaces: (() => { try { return listWorkspaces() } catch { return [] } })(),
+            providers,
+            providerModels: models,
+            dedupe: {},
+          })
+        }
+        if (route === '/chats/persona' && req.method === 'POST') {
+          const body = await readBody(req)
+          const peerKey = String(body.peerKey || '')
+          if (typeof body.text !== 'string') throw Object.assign(new Error('缺少 text'), { status: 400 })
+          const saved = saveChatPersona(peerKey, body.text)
+          return sendJson(res, 200, { ok: true, ...saved, chats: listChats() })
+        }
+        if (route === '/chats/persona/delete' && req.method === 'POST') {
+          const body = await readBody(req)
+          const removed = removeChatPersona(String(body.peerKey || ''))
+          return sendJson(res, 200, { ...removed, chats: listChats() })
+        }
+        if (route === '/chats/workspace' && req.method === 'POST') {
+          const body = await readBody(req)
+          const saved = saveChatWorkspace(String(body.peerKey || ''), String(body.cwd || ''))
+          return sendJson(res, 200, { ...saved, chats: listChats().map((c) => ({ ...c, cwd: chatWorkspaceOf(c.peerKey) })) })
+        }
+        if (route === '/chats/model' && req.method === 'POST') {
+          const body = await readBody(req)
+          const saved = saveChatModel(String(body.peerKey || ''), { provider: body.provider, model: body.model, reasoningEffort: body.reasoningEffort })
+          return sendJson(res, 200, { ...saved, models: listChatModels() })
+        }
+        if (route === '/chats/model/delete' && req.method === 'POST') {
+          const body = await readBody(req)
+          const removed = removeChatModel(String(body.peerKey || ''))
+          return sendJson(res, 200, { ...removed, models: listChatModels() })
+        }
         if (route === '/qq' && req.method === 'GET') {
           return sendJson(res, 200, { qq: qqStatus(ctx) })
         }
