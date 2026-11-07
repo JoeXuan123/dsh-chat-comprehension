@@ -885,11 +885,16 @@ export function registerSendMemeTool(ctx, memes, sendImage, urlPrefix = null, op
           return { ok: false, message: '未知路径: ' + path + ' —— 用 search 的候选 path' }
         }
         if (sendImage) {
+          // companionQq.sendImage 是 async：失败得到的是 rejected Promise，同步 try/catch 抓不到。
+          // 漏出去会被宿主的 unhandledRejection 判成 "fatal load failure"，直接把 DSH 进程退出。
+          const sendFailed = (error) => ({ ok: false, message: '发送失败: ' + (error instanceof Error ? error.message : String(error)) })
+          const sentOk = () => ({ ok: true, message: '已发送表情包', path })
           try {
-            sendImage(absolute)
-            return { ok: true, message: '已发送表情包', path }
+            const sending = sendImage(absolute)
+            if (sending && typeof sending.then === 'function') return Promise.resolve(sending).then(sentOk, sendFailed)
+            return sentOk()
           } catch (error) {
-            return { ok: false, message: '发送失败: ' + (error instanceof Error ? error.message : String(error)) }
+            return sendFailed(error)
           }
         }
         return { ok: false, message: '没有可用发送通道: ' + absolute }

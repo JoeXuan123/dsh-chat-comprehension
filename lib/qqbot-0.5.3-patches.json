@@ -54,6 +54,11 @@
           "group": "v2",
           "old": "    setupMiddlewares(bot, config, manager, logger);",
           "new": "    setupMiddlewares(bot, config, manager, logger, ctx); // companion-patch:v2 cards"
+        },
+        {
+          "group": "v4",
+          "old": "                async sendImage(path, caption) {\n                    if (!botReady) throw new Error('QQ 通道未就绪');\n                    const target = latestReplyTarget();\n                    if (!target) throw new Error('还没有 QQ 聊天目标');\n                    return bot.sendImage(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) }, caption ? { content: String(caption) } : undefined);\n                },\n                async sendVoice(path) {\n                    if (!botReady) throw new Error('QQ 通道未就绪');\n                    const target = latestReplyTarget();\n                    if (!target) throw new Error('还没有 QQ 聊天目标');\n                    return bot.sendVoice(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) });\n                },",
+          "new": "                // ⚠️ 这两个绝不能 reject：调用方（dsh-meme 的 send_meme）用的是同步 try/catch，\n                // 拿到的 rejected Promise 没人接 ⇒ 宿主 unhandledRejection ⇒ \"fatal load failure\" ⇒ 进程退出。\n                // 统一改成「永远 resolve，失败返回 { ok:false, error }」。\n                async sendImage(path, caption) {\n                    try {\n                        if (!botReady) return { ok: false, error: 'QQ 通道未就绪' };\n                        const target = latestReplyTarget();\n                        if (!target) return { ok: false, error: '还没有 QQ 聊天目标（先在 QQ 里给机器人发一条消息）' };\n                        await bot.sendImage(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) }, caption ? { content: String(caption) } : undefined);\n                        return { ok: true };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: sendImage 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n                async sendVoice(path) {\n                    try {\n                        if (!botReady) return { ok: false, error: 'QQ 通道未就绪' };\n                        const target = latestReplyTarget();\n                        if (!target) return { ok: false, error: '还没有 QQ 聊天目标（先在 QQ 里给机器人发一条消息）' };\n                        await bot.sendVoice(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) });\n                        return { ok: true };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: sendVoice 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },"
         }
       ]
     },
@@ -113,5 +118,5 @@
     "0.5.4",
     "0.5.5"
   ],
-  "level": 3
+  "level": 4
 }
