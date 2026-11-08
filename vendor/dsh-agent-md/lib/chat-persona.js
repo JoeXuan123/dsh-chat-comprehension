@@ -79,10 +79,29 @@ export function parsePeerKey(peerKey) {
   return { appId: parts[1], scope: parts[2], peerId: parts.slice(3).join(':') }
 }
 
-/** 会话 id → peerKey（反查）。 */
+/** 网关补丁 v4 写的「QQ 聊天 → 会话」表：{ peerKey: { current, sessions[] } }。 */
+function readQqPeerSessions() {
+  try {
+    const raw = JSON.parse(readFileSync(join(agentsRoot(), 'qq-peers.json'), 'utf8'))
+    return raw && typeof raw.peers === 'object' && raw.peers !== null ? raw.peers : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * 会话 id → peerKey（反查）。
+ * 先看 qq-peers.json（网关每确定一个会话都会写，新群第一次说话也在里面），
+ * 再看网关自己的 sessionIds（只有切过会话 / 绑定过的聊天才有）。
+ */
 export function peerKeyForSession(sessionId) {
   const id = String(sessionId || '')
   if (id === '') return ''
+  for (const [key, row] of Object.entries(readQqPeerSessions())) {
+    if (!row || typeof row !== 'object') continue
+    if (row.current === id) return key
+    if (Array.isArray(row.sessions) && row.sessions.includes(id)) return key
+  }
   const sessions = readQqSessions()
   for (const [key, value] of Object.entries(sessions)) {
     if (String(value) === id) return key

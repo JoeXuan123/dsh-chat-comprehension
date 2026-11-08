@@ -890,7 +890,9 @@ export function registerSendMemeTool(ctx, memes, sendImage, urlPrefix = null, op
           const sendFailed = (error) => ({ ok: false, message: '发送失败: ' + (error instanceof Error ? error.message : String(error)) })
           const sentOk = () => ({ ok: true, message: '已发送表情包', path })
           try {
-            const sending = sendImage(absolute)
+            // 发回调用这个工具的那个 QQ 会话（私聊 / 群各是各的），找不到才退回最近活跃的聊天
+            const sessionId = exec && exec.agent && exec.agent.session ? String(exec.agent.session.id || '') : String((exec && exec.agent && exec.agent.id) || '')
+            const sending = sendImage(absolute, undefined, sessionId ? { sessionId } : undefined)
             if (sending && typeof sending.then === 'function') return Promise.resolve(sending).then(sentOk, sendFailed)
             return sentOk()
           } catch (error) {

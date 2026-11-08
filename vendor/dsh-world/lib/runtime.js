@@ -6,6 +6,7 @@ import { Faults } from "./faults.js";
 import { createHistory, excludePresentMessages, renderHistory } from "./history.js";
 import { createPromptSections } from "./promptSection.js";
 import { belongsToWorld, createSourceArchive } from "./sourceArchive.js";
+import { qqGroupOf, qqPeerOf } from "./qqScope.js";
 import { worldNames } from "./worldPrompt.js";
 import { DEFAULT_MEMORY_TURNS } from "./worldSwitch.js";
 const memorySource = 'dsh-world-history';
@@ -85,10 +86,14 @@ export function createWorldRuntime(ctx, config, store, world, memoryTurns = () =
     /** Retires the blocks still on the surface (they must be found, or the session would carry two) and builds a fresh one without the messages already present. */
     async function freshBlock(session, state) {
         const messages = session.deriveMessages();
-        const turns = await history.loadRecentTurns(config.worldId, memoryTurns(), archivedByScope);
+        // QQ 作用域：每个 QQ 聊天（私聊 / 每个群）只读自己那组会话的记忆，互不串
+        const includes = config.scope === 'qq'
+            ? (() => { const group = qqGroupOf(session.id, config.qqSessionsFile); return (id) => group.has(String(id)); })()
+            : archivedByScope;
+        const turns = await history.loadRecentTurns(config.worldId, memoryTurns(), includes);
         const present = new Set(messages.filter(message => message.role === 'assistant' || message.source.kind === 'user').map(message => message.id));
         const text = renderHistory(excludePresentMessages(turns, present), config.timeZone, names, config.archiveScope === 'home');
-        writeQqMirror(text);
+        writeQqMirror(text, session.id);
         const oldBlocks = messages.filter(message => message.source.kind === memorySource);
         for (const [index, message] of oldBlocks.entries()) {
             const seq = state.injected.get(message.id);
@@ -106,12 +111,19 @@ export function createWorldRuntime(ctx, config, store, world, memoryTurns = () =
      * A readable copy of the exact block the QQ conversation receives. Only the QQ-bound session builds a
      * block, so only it writes this file; a failed mirror never disturbs the memory itself.
      */
-    function writeQqMirror(text) {
+    function writeQqMirror(text, sessionId) {
         if (config.scope !== 'qq' || !config.qqMirrorFile || !text)
             return;
         try {
-            mkdirSync(dirname(config.qqMirrorFile), { recursive: true });
-            writeFileSync(config.qqMirrorFile, `<!-- dsh-world: QQ 绑定对话的近期记忆 · ${new Date().toISOString()} -->\n\n${text}\n`, 'utf8');
+            // 私聊（或旧版单清单）写 qq-memory.md；群写 qq-memory-group-<群号后8位>.md —— 每个聊天一份
+            const peer = qqPeerOf(sessionId, config.qqSessionsFile);
+            const parts = peer.split(':');
+            const isGroup = parts.length >= 4 && parts[2] === 'group';
+            const file = isGroup
+                ? config.qqMirrorFile.replace(/\.md$/i, '') + '-group-' + parts.slice(3).join(':').replace(/[^A-Za-z0-9]/g, '').slice(-8) + '.md'
+                : config.qqMirrorFile;
+            mkdirSync(dirname(file), { recursive: true });
+            writeFileSync(file, `<!-- dsh-world: QQ ${isGroup ? '群' : '私聊'}对话的近期记忆 · ${peer || 'legacy'} · ${new Date().toISOString()} -->\n\n${text}\n`, 'utf8');
         }
         catch { /* the mirror is a convenience, never a dependency */ }
     }

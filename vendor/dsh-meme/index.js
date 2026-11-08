@@ -860,7 +860,7 @@ export function apply(ctx, config) {
   })
   const qq = ctx.get('companionQq')
   const sendImage = qq !== undefined && typeof qq.sendImage === 'function'
-    ? (path, caption) => qq.sendImage(path, caption)
+    ? (path, caption, opts) => qq.sendImage(path, caption, opts)
     : null
   if (sendImage || urlPrefix) {
     registerToolWhenReady(ctx, 'send_meme', () => {
@@ -877,7 +877,7 @@ export function apply(ctx, config) {
     const qqNow = ctx.get('companionQq')
     if (qqNow !== undefined && typeof qqNow.sendImage === 'function') {
       registerToolWhenReady(ctx, 'send_meme', () => {
-        registerSendMemeTool(ctx, sampler, (path, caption) => qqNow.sendImage(path, caption), urlPrefix, imToolOptions())
+        registerSendMemeTool(ctx, sampler, (path, caption, opts) => qqNow.sendImage(path, caption, opts), urlPrefix, imToolOptions())
       })
     }
   }

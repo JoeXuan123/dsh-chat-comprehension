@@ -42,7 +42,7 @@ import {
   statePath,
   writeTextFile,
 } from './persona.js'
-import { bindQqPeer, parsePeerKey, qqStatus, unbindQqPeer } from './qq.js'
+import { bindQqPeer, parsePeerKey, qqStatus, readBindings, readQqPeers, syncQqMemoryWithPeers, unbindQqPeer } from './qq.js'
 import {
   composeChatPersona,
   listChats,
@@ -51,6 +51,7 @@ import {
   resolveChatPersonaForSession,
   saveChatPersona,
   syncChatRegistry,
+  readQqSessions,
 } from './chat-persona.js'
 import { chatModelForSession, globalModel, listChatModels, readChatModels, removeChatModel, saveChatModel } from './chat-models.js'
 import { chatWorkspaceOf, listChatWorkspaces, saveChatWorkspace } from './chat-workspaces.js'
@@ -377,6 +378,15 @@ export function apply(ctx) {
       extra: sources.slice(1).map((s) => (s.label === '全局' ? '＋（叠加）全局人格' : '＋（叠加）项目人格')),
     }
   }
+
+  // 网关补丁 v4 每确定一个 QQ 会话就更新 qq-peers.json；把它同步进按聊天分组的记忆清单（v1 总表也在这里迁成 v2）
+  ctx.effect(() => {
+    const tick = () => { try { syncQqMemoryWithPeers() } catch (error) { console.warn('[agent-md] QQ 记忆分组同步失败：' + String((error && error.message) || error)) } }
+    tick()
+    const timer = setInterval(tick, 5000)
+    if (typeof timer.unref === 'function') timer.unref()
+    return () => clearInterval(timer)
+  }, 'dsh-agent-md: qq memory per chat')
 
   // ---- 1. 人格注入 ------------------------------------------------------
   ctx.effect(() => {
@@ -781,8 +791,16 @@ export function apply(ctx) {
         }
         if (route === '/chats/model' && req.method === 'POST') {
           const body = await readBody(req)
-          const saved = saveChatModel(String(body.peerKey || ''), { provider: body.provider, model: body.model, reasoningEffort: body.reasoningEffort })
-          return sendJson(res, 200, { ...saved, models: listChatModels() })
+          const peerKey = String(body.peerKey || '')
+          const provider = String(body.provider || '').trim()
+          const model = String(body.model || '').trim()
+          // 先确认这个模型 DSH 里真有：选错了别默默存下、到对话时才静默退回默认
+          const known = await knownModel(ctx, provider, model)
+          if (known === false) throw Object.assign(new Error(`DSH 里没有模型 ${provider}/${model}（provider 没启用或模型名不对）`), { status: 400 })
+          const saved = saveChatModel(peerKey, { provider, model, reasoningEffort: body.reasoningEffort })
+          // 这个 QQ 聊天的对话要是正开着，立刻换上，不用等下次重开
+          const applied = applyChatModelNow(ctx, peerKey, saved.selection)
+          return sendJson(res, 200, { ...saved, applied, models: listChatModels() })
         }
         if (route === '/chats/model/delete' && req.method === 'POST') {
           const body = await readBody(req)
@@ -881,3 +899,39 @@ export function __resetConfigForTest() {
 }
 
 // global removed 1793149026
+
+
+/** provider/model 在 DSH 里存在吗？true/false；查不了（老宿主）返回 null，不拦。 */
+async function knownModel(ctx, provider, model) {
+  if (!provider || !model) return false
+  try {
+    const llm = typeof ctx.get === 'function' ? ctx.get('llm') : null
+    if (!llm || typeof llm.listModels !== 'function') return null
+    const list = await llm.listModels(provider)
+    return Array.isArray(list) ? list.some((m) => (m && (m.id || m.model)) === model) : null
+  } catch {
+    return false
+  }
+}
+
+/** 给这个 QQ 聊天正在用的对话立刻换模型；返回是否换上了。 */
+function applyChatModelNow(ctx, peerKey, selection) {
+  try {
+    const row = readQqPeers()[peerKey]
+    const bound = readBindings().find((b) => b.peerKey === peerKey)
+    // 网关还没写过 qq-peers.json 时，退回绑定记录 / 网关自己的 sessionIds，别让「立刻切换」白点
+    const sessionId = (row && row.current) || (bound && bound.sessionId) || readQqSessions()[peerKey] || ''
+    let agents = null
+    try { agents = typeof ctx.get === 'function' ? ctx.get('agents') : null } catch { agents = null }
+    if (!agents) { try { agents = ctx.agents || null } catch { agents = null } }
+    const agent = sessionId && agents && typeof agents.get === 'function' ? agents.get(sessionId) : null
+    if (!agent || !agent.model || typeof agent.model.select !== 'function') return false
+    const pick = selection && selection.provider ? selection : null
+    if (!pick) return false
+    agent.model.select(pick.reasoningEffort ? { provider: pick.provider, model: pick.model, reasoningEffort: pick.reasoningEffort } : { provider: pick.provider, model: pick.model })
+    return true
+  } catch (error) {
+    console.warn('[agent-md] 立即切换会话模型失败：' + String((error && error.message) || error))
+    return false
+  }
+}

@@ -21,7 +21,8 @@
  * 以真实路径解析，裸包名会解析失败）。
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -58,71 +59,249 @@ export function bindingsPath() {
 /**
  * QQ 专属记忆的「会话清单」：dsh-world 的 QQ 作用域只认这里列出的会话。
  *
- * 每次绑定都把「这一次的目标会话」和「绑定前的旧会话」一起记下来 —— 于是新的 QQ 对话能读到
- * 上一次 QQ 对话里说过的话；没被绑定过的对话既不读也不写这份记忆。
+ * v2（2026-11-08）：**按 QQ 聊天分组**——私聊、每个群各一组：
+ *   { version: 2, peers: { <peerKey>: { current, sessions, updatedAt } } }
+ * 每组的 current 只读到本组 sessions 的记忆（以前是一张总表，私聊会读到群里的话）。
+ * 绑定时把「这一次的目标会话」和「绑定前的旧会话」记进**那个 peer 自己的组**。
  */
 export function qqMemoryPath() {
   return join(agentsRoot(), 'qq-memory.json')
 }
 
-/** 读会话清单（坏文件回退空表）。 */
-export function readQqMemorySessions() {
-  const raw = readJson(qqMemoryPath())
-  if (raw === null || typeof raw !== 'object' || !Array.isArray(raw.sessions)) return []
-  return raw.sessions.filter((id) => typeof id === 'string' && id !== '')
+/** 网关补丁 v4 记的「QQ 聊天 → 会话」表（每次网关确定会话都会写）。 */
+export function qqPeersPath() {
+  return join(agentsRoot(), 'qq-peers.json')
+}
+
+/** 读 qq-peers.json：{ peerKey: { current, sessions[] } }。 */
+export function readQqPeers() {
+  const raw = readJson(qqPeersPath())
+  const peers = raw && typeof raw.peers === 'object' && raw.peers !== null ? raw.peers : {}
+  const out = {}
+  for (const [key, row] of Object.entries(peers)) {
+    if (!row || typeof row !== 'object') continue
+    const sessions = Array.isArray(row.sessions) ? row.sessions.filter((id) => typeof id === 'string' && id !== '') : []
+    const current = typeof row.current === 'string' ? row.current : ''
+    if (current !== '' && !sessions.includes(current)) sessions.unshift(current)
+    out[key] = { current, sessions }
+  }
+  return out
+}
+
+const uniq = (list) => {
+  const out = []
+  for (const id of list) {
+    const t = typeof id === 'string' ? id.trim() : ''
+    if (t !== '' && !out.includes(t)) out.push(t)
+  }
+  return out
 }
 
 /**
- * 当前真正「住着」QQ 的那个对话。
- *
- * `sessions` 是**归档来源**（当前 + 历史上用过的 QQ 对话），`current` 只放当前绑定的那一个：
- * 记忆块只注入 current，旧对话只供阅读，不会被写入新的记忆块。
+ * 读成 v2 分组（v1 文件会按「哪个会话属于哪个 QQ 聊天」迁移；分不出来的留在 legacy 组，不再注入任何人）。
+ * @returns {{ version: 2, peers: Record<string, { current: string, sessions: string[], updatedAt?: string }> }}
  */
-export function readQqMemoryCurrent() {
+export function readQqMemory() {
   const raw = readJson(qqMemoryPath())
-  if (raw === null || typeof raw !== 'object' || typeof raw.current !== 'string') return ''
-  return raw.current
+  if (raw && typeof raw.peers === 'object' && raw.peers !== null) {
+    const peers = {}
+    for (const [key, row] of Object.entries(raw.peers)) {
+      if (!row || typeof row !== 'object') continue
+      peers[key] = { current: typeof row.current === 'string' ? row.current : '', sessions: uniq(Array.isArray(row.sessions) ? row.sessions : []), ...(row.updatedAt ? { updatedAt: row.updatedAt } : {}) }
+    }
+    return { version: 2, peers }
+  }
+  if (raw && typeof raw === 'object' && (Array.isArray(raw.sessions) || typeof raw.current === 'string')) {
+    return migrateQqMemoryV1(raw)
+  }
+  return { version: 2, peers: {} }
+}
+
+/** 某个会话属于哪个 QQ 聊天：先看 qq-peers.json，再看网关的 sessionIds 和绑定记录。 */
+export function peerKeyOfSession(sessionId, hints = {}) {
+  const id = String(sessionId || '')
+  if (id === '') return ''
+  const peers = hints.peers || readQqPeers()
+  for (const [key, row] of Object.entries(peers)) if (row.current === id || row.sessions.includes(id)) return key
+  const ids = readQqPrefs().sessionIds
+  for (const [key, value] of Object.entries(ids)) if (String(value) === id) return key
+  for (const b of readBindings()) if (b.sessionId === id || b.originalSessionId === id) return b.peerKey
+  return ''
+}
+
+/** v1 → v2：每个会话按 peerKeyOfSession 归组；current 归到它自己的组。 */
+export function migrateQqMemoryV1(raw) {
+  const peers = {}
+  const legacy = []
+  const sessions = uniq([typeof raw.current === 'string' ? raw.current : '', ...(Array.isArray(raw.sessions) ? raw.sessions : [])])
+  const hints = { peers: readQqPeers() }
+  for (const id of sessions) {
+    const key = peerKeyOfSession(id, hints)
+    if (key === '') { legacy.push(id); continue }
+    peers[key] = peers[key] || { current: '', sessions: [] }
+    if (!peers[key].sessions.includes(id)) peers[key].sessions.push(id)
+  }
+  const current = typeof raw.current === 'string' ? raw.current.trim() : ''
+  if (current !== '') {
+    const key = peerKeyOfSession(current, hints)
+    if (key !== '') peers[key].current = current
+  }
+  // 分不出来的旧会话：只有唯一的私聊 / 唯一的群时，按消息格式（群消息带「[昵称 (openid)]」）归过去；
+  // 不唯一就留在 legacy（不注入任何人，宁可少记也不串）
+  const known = Object.keys(readQqPrefs().sessionIds).concat(Object.keys(hints.peers))
+  const only = (scope) => { const ks = [...new Set(known.filter((k) => k.split(':')[2] === scope))]; return ks.length === 1 ? ks[0] : '' }
+  const rest = []
+  // 只有「确实只有一个私聊 / 一个群」时，猜出来的归属才有意义；而且最多读 8 个会话文件，
+  // 免得迁移时对着一堆旧文件挨个解压，把宿主启动拖住。
+  const canGuess = Boolean(only('c2c') || only('group'))
+  let probes = 0
+  for (const id of legacy) {
+    const kind = canGuess && probes < 8 ? (probes += 1, sessionLooksLike(id)) : ''
+    const key = kind ? only(kind) : ''
+    if (key === '') { rest.push(id); continue }
+    peers[key] = peers[key] || { current: '', sessions: [] }
+    if (!peers[key].sessions.includes(id)) peers[key].sessions.push(id)
+  }
+  if (rest.length) peers.legacy = { current: '', sessions: rest }
+  return { version: 2, peers, migratedFrom: 1 }
 }
 
 /**
- * 把若干会话记进 QQ 专属记忆清单（去重、只留最近 30 个）。
- * @returns {string[]} 写入后的完整清单
+ * 看一个旧会话像私聊还是群：群里的每条用户消息都带「[昵称 (openid)]」。
+ * 读不到（zstd 没装 / 会话被删）就返回 ''。只在迁移时用一次。
  */
-export function recordQqMemorySessions(ids, current) {
-  const next = []
-  for (const id of Array.isArray(ids) ? ids : []) {
-    if (typeof id !== 'string') continue
-    const trimmed = id.trim()
-    if (trimmed === '' || next.includes(trimmed)) continue
-    next.push(trimmed)
-  }
-  for (const id of readQqMemorySessions()) {
-    if (!next.includes(id)) next.push(id)
-  }
-  const kept = next.slice(0, 30)
-  const active = typeof current === 'string' ? current.trim() : readQqMemoryCurrent()
+let zstdReady
+let zstdProbes = 0
+function hasZstd() {
+  if (zstdReady !== undefined) return zstdReady
   try {
-    writeJson(qqMemoryPath(), { version: 1, current: active, sessions: kept, updatedAt: new Date().toISOString() })
+    const out = spawnSync('zstd', ['--version'], { encoding: 'utf8', timeout: 3000, windowsHide: true })
+    zstdReady = out.status === 0
+  } catch {
+    zstdReady = false
+  }
+  return zstdReady
+}
+
+function sessionLooksLike(sessionId) {
+  // 整个进程最多解压 8 个旧会话来判断归属：迁移失败也不能每 5 秒重试一次把宿主拖住
+  if (zstdProbes >= 8 || !hasZstd()) return ''
+  zstdProbes += 1
+  try {
+    const root = join(dirname(agentsRoot()), 'sessions')
+    const id = String(sessionId).replace(/^session-/, '')
+    let file = ''
+    for (const dir of readdirSync(root)) {
+      for (const name of [sessionId, 'session-' + id, id]) {
+        const candidate = join(root, dir, name, 'session.v4.jsonl.zstd')
+        if (existsSync(candidate)) { file = candidate; break }
+      }
+      if (file) break
+    }
+    if (!file) return ''
+    // 迁移只在启动时跑一次：单个会话最多读 4 秒，别让一个坏文件把宿主启动卡住
+    const out = spawnSync('zstd', ['-dcq', file], { encoding: 'utf8', timeout: 4000, maxBuffer: 32 * 1024 * 1024, windowsHide: true })
+    if (out.status !== 0 || !out.stdout) return ''
+    let group = 0
+    let plain = 0
+    for (const line of out.stdout.split('\n')) {
+      if (!line.includes('"kind":"user"') && !line.includes('"kind": "user"')) continue
+      const m = line.match(/"text":\s*"(.{0,200})/)
+      if (!m) continue
+      if (/\[[^\]]{1,40} \([0-9A-F]{16,}\)\]/.test(m[1])) group++
+      else plain++
+    }
+    if (group + plain < 3) return ''
+    return group >= plain * 2 ? 'group' : (plain >= group * 2 ? 'c2c' : '')
+  } catch {
+    return ''
+  }
+}
+
+function writeQqMemory(memory) {
+  try {
+    writeJson(qqMemoryPath(), { version: 2, peers: memory.peers, updatedAt: new Date().toISOString() })
   } catch {
     // 记忆清单写不进去不能拦住绑定本身
   }
+}
+
+/** 兼容旧调用：所有 QQ 聊天的会话合起来（只读用途）。 */
+export function readQqMemorySessions() {
+  const out = []
+  for (const row of Object.values(readQqMemory().peers)) for (const id of row.sessions) if (!out.includes(id)) out.push(id)
+  return out
+}
+
+/** 兼容旧调用：私聊那一组的 current（没有就取第一个有 current 的组）。 */
+export function readQqMemoryCurrent() {
+  const peers = Object.entries(readQqMemory().peers)
+  const c2c = peers.find(([key, row]) => key.split(':')[2] === 'c2c' && row.current)
+  if (c2c) return c2c[1].current
+  const any = peers.find(([, row]) => row.current)
+  return any ? any[1].current : ''
+}
+
+/**
+ * 把若干会话记进**某个 QQ 聊天自己那一组**（去重、只留最近 30 个）。
+ * @param {string} peerKey  `qqbot:<appId>:<c2c|group>:<id>`
+ * @returns {string[]} 写入后这一组的清单
+ */
+export function recordQqMemorySessions(ids, current, peerKey) {
+  const memory = readQqMemory()
+  const key = typeof peerKey === 'string' && peerKey !== '' ? peerKey : (peerKeyOfSession(current) || 'legacy')
+  const row = memory.peers[key] || { current: '', sessions: [] }
+  const kept = uniq([...(Array.isArray(ids) ? ids : []), ...row.sessions]).slice(0, 30)
+  const active = typeof current === 'string' ? current.trim() : row.current
+  memory.peers[key] = { current: active, sessions: kept, updatedAt: new Date().toISOString() }
+  writeQqMemory(memory)
   return kept
 }
 
-/** 解绑时把「当前对话」清掉：历史会话仍留在 sessions 里供以后阅读。 */
-export function setQqMemoryCurrent(current) {
+/** 解绑时把这个 QQ 聊天的「当前对话」清掉：它的历史会话仍留着，别的聊天不受影响。 */
+export function setQqMemoryCurrent(current, peerKey) {
+  const memory = readQqMemory()
   const active = typeof current === 'string' ? current.trim() : ''
-  try {
-    writeJson(qqMemoryPath(), {
-      version: 1,
-      current: active,
-      sessions: readQqMemorySessions(),
-      updatedAt: new Date().toISOString(),
-    })
-  } catch {
-    // 同上
+  const keys = typeof peerKey === 'string' && peerKey !== '' ? [peerKey] : Object.keys(memory.peers)
+  for (const key of keys) {
+    if (!memory.peers[key]) continue
+    memory.peers[key].current = active
+    memory.peers[key].updatedAt = new Date().toISOString()
   }
+  writeQqMemory(memory)
   return active
+}
+
+/**
+ * 网关每确定一个会话就会更新 qq-peers.json；这里把它同步进记忆分组：
+ * 每个 QQ 聊天的 current = 它现在用的会话，sessions 并上它用过的会话。
+ * 已有的组不删；`legacy` 组（旧版分不出来的）不再注入。
+ * @returns {boolean} 有没有改动
+ */
+export function syncQqMemoryWithPeers() {
+  const peers = readQqPeers()
+  if (Object.keys(peers).length === 0) {
+    // 没有 peers 表时，至少把 v1 文件迁成 v2（不然旧的总表还会继续串）
+    const raw = readJson(qqMemoryPath())
+    if (raw && !raw.peers && (Array.isArray(raw.sessions) || typeof raw.current === 'string')) { writeQqMemory(readQqMemory()); return true }
+    return false
+  }
+  const memory = readQqMemory()
+  let changed = Boolean(memory.migratedFrom)
+  for (const [key, row] of Object.entries(peers)) {
+    const prev = memory.peers[key] || { current: '', sessions: [] }
+    const sessions = uniq([...row.sessions, ...prev.sessions]).slice(0, 30)
+    // 网关记的 current 才是这个聊天现在真正在用的会话（压缩后会换成子会话）；
+    // 绑定记录只在网关还没说话（没有 current）时兜底，不然会话一压缩记忆就断了。
+    const bound = readBindings().find((b) => b.peerKey === key)
+    const current = row.current || (bound ? bound.sessionId : '')
+    if (prev.current !== current || sessions.join('|') !== prev.sessions.join('|')) {
+      memory.peers[key] = { current, sessions, updatedAt: new Date().toISOString() }
+      changed = true
+    }
+  }
+  if (changed) writeQqMemory(memory)
+  return changed
 }
 
 function readJson(file) {
@@ -402,6 +581,7 @@ export function qqStatus(ctx) {
       current: readQqMemoryCurrent(),
       sessions: readQqMemorySessions(),
       mirrorPath: join(agentsRoot(), 'qq-memory.md'),
+      peers: readQqMemory().peers,
     },
     bindings,
     peers,
@@ -509,7 +689,7 @@ export async function bindQqPeer(ctx, options) {
   await stopGatewayEntry(entry)
   const applied = applyBinding(options)
   // 记忆清单：当前目标 + 绑定前的旧会话（上一次 QQ 用的对话），只写这里列出的会话。
-  recordQqMemorySessions([options.sessionId, applied.previousSessionId].filter((id) => typeof id === 'string' && id !== ''), options.sessionId)
+  recordQqMemorySessions([options.sessionId, applied.previousSessionId].filter((id) => typeof id === 'string' && id !== ''), options.sessionId, options.peerKey || (applied.record && applied.record.peerKey))
   const reload = await startGatewayEntry(ctx, entry)
   return { ...applied, reload }
 }
@@ -520,7 +700,7 @@ export async function unbindQqPeer(ctx, peerKey) {
   await stopGatewayEntry(entry)
   const removed = removeBinding(peerKey)
   // 解绑后没有「当前 QQ 对话」了：历史仍保留，但不再往任何会话里注入记忆。
-  setQqMemoryCurrent('')
+  setQqMemoryCurrent('', peerKey)
   const reload = await startGatewayEntry(ctx, entry)
   return { ...removed, reload }
 }

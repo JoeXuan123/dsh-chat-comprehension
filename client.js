@@ -33,7 +33,10 @@ window.__ModuleLoader__.load({
     }
 
     async function request(url, options) {
-      const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...(options || {}) })
+      const opts = options || {}
+      // 自定义头：跨站网页发不出来（要先过 CORS 预检），桌面端即使来源头不一样也能证明是本页面
+      const headers = { 'x-companion-client': '1', ...(opts.headers || {}) }
+      const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...opts, headers })
       const text = await res.text()
       let body = null
       try { body = text === '' ? null : JSON.parse(text) } catch { body = null }
@@ -536,6 +539,33 @@ window.__ModuleLoader__.load({
           '当前：' + (saved && saved.provider ? saved.provider + ' / ' + saved.model : '（跟随 DSH 默认）')))
     }
 
+    /** 模型能力：每个模型能输入什么（文字 / 图片）；改了写回 DSH 的模型配置，DSH 看图前就按它判断。 */
+    function ModelInputCard({ caps, busy, onSet, onRefresh }) {
+      const providers = caps && Array.isArray(caps.providers) ? caps.providers.filter((p) => p.models.length) : []
+      return h(Card, {
+        title: '模型能力（输入类型）',
+        sub: '勾上「图片」= 这个模型能看图；DSH 会按这里的声明决定给不给它发图片。改完立即生效。',
+        actions: h(Btn, { icon: 'refresh', onClick: onRefresh }, '刷新'),
+      },
+        !caps ? h('div', { className: 'dc-empty' }, '读取中…')
+          : providers.length === 0 ? h('div', { className: 'dc-empty' }, '没读到模型列表。')
+            : h('div', { className: 'dc-list' }, providers.map((p) => h('div', { key: p.id },
+              h('div', { className: 'dc-label' }, (p.label || p.id) + (p.configurable ? '' : '（这个服务的模型不能在这里改）')),
+              p.models.map((m) => {
+                const input = Array.isArray(m.input) ? m.input : ['text']
+                const image = input.includes('image')
+                const key = p.id + '/' + m.id
+                return h('div', { key, className: 'dc-item' },
+                  h('div', { className: 'dc-item-main' },
+                    h('div', { className: 'dc-item-title', title: m.id }, m.label || m.id),
+                    h('div', { className: 'dc-item-sub' }, (image ? '文字 + 图片' : '只支持文字') + ' · ' + (m.declared ? '已声明' : '继承默认'))),
+                  h('div', { className: 'dc-switch-ctl' },
+                    h('span', { className: 'dc-switch-state', 'data-on': image ? '' : undefined, 'aria-hidden': true }, '图片'),
+                    h(Switch, { on: image, disabled: !p.configurable || busy['model-input:' + key], label: (m.label || m.id) + ' 支持图片输入', onChange: (v) => onSet(p.id, m.id, v ? ['text', 'image'] : ['text'], false) }),
+                    m.declared && p.configurable ? h(Btn, { kind: 'ghost', disabled: busy['model-input:' + key], onClick: () => onSet(p.id, m.id, [], true) }, '恢复默认') : null))
+              })))))
+    }
+
     function ChatProfileCard({ data, modelsInfo, busy, draft, modelSel, onDraft, onModel, onSavePersona, onDeletePersona, onSaveModel, onDeleteModel, onWorkspace, onRefresh }) {
       const chats = data && Array.isArray(data.chats) ? data.chats : []
       const models = data && Array.isArray(data.models) ? data.models : []
@@ -679,6 +709,7 @@ window.__ModuleLoader__.load({
       const [setupState, setSetupState] = useState(null)
       const [setupLogId, setSetupLogId] = useState('')
       const [modelsInfo, setModelsInfo] = useState(null)
+      const [modelCaps, setModelCaps] = useState(null)
       const [globalModel, setGlobalModel] = useState(null)
       const [globalPick, setGlobalPick] = useState({ provider: '', model: '' })
       const [roundPick, setRoundPick] = useState(null)
@@ -810,6 +841,19 @@ window.__ModuleLoader__.load({
       const loadVideo = useCallback(async () => {
         try { const d = await get(CC + '/video'); if (alive.current) setVideoInfo(d) } catch { if (alive.current) setVideoInfo((v) => v || { error: true }) }
       }, [])
+
+      const loadModelCaps = useCallback(async () => {
+        try { const d = await get(CC + '/models/capabilities'); if (alive.current && d) setModelCaps(d) } catch { if (alive.current) setModelCaps((v) => v || { providers: [] }) }
+      }, [])
+
+      const setModelInputType = useCallback((provider, model, input, reset) => runBusy('model-input:' + provider + '/' + model, async () => {
+        try {
+          const r = await post(CC + '/models/input', { provider, model, input, reset })
+          const eff = r && Array.isArray(r.effective) ? (r.effective.includes('image') ? '文字 + 图片' : '只支持文字') : ''
+          say((reset ? '已恢复默认' : '已保存') + '：' + model + (eff ? '（DSH 现在认为：' + eff + '）' : ''), 'ok')
+        } catch (error) { say('改不了：' + errText(error), 'err') }
+        await loadModelCaps()
+      }), [runBusy, say, loadModelCaps])
 
       const loadModels = useCallback(async () => {
         try { const d = await get(CC + '/models'); if (alive.current && d) setModelsInfo(d) } catch { /* 拿不到就空着 */ }
@@ -1017,8 +1061,9 @@ window.__ModuleLoader__.load({
         if (tab === 'meme') loadMeme()
         if (tab === 'doctor') { checkDoctor(); loadVideo(); loadSetup(); loadModels() }
         if (tab === 'bili' || tab === 'chat') { loadModels() }
+        if (tab === 'chat') loadModelCaps()
         if (tab === 'chat') loadGlobalModel()
-      }, [tab, loadTts, loadLocalTts, loadVoices, loadVideo, loadMeme, loadChats, checkDoctor, loadSetup, loadModels, loadGlobalModel])
+      }, [tab, loadTts, loadLocalTts, loadVoices, loadVideo, loadMeme, loadChats, checkDoctor, loadSetup, loadModels, loadModelCaps, loadGlobalModel])
 
       // 一键安装在跑：每 2 秒拉一次进度（只在「环境」页开着时）。
       const setupRunning = Boolean(setupState && setupState.running)
@@ -1317,7 +1362,7 @@ window.__ModuleLoader__.load({
         try {
           const res = await fetch(CC + '/tts', {
             method: 'POST', credentials: 'same-origin',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', 'x-companion-client': '1' },
             body: JSON.stringify({ text }),
           })
           if (!res.ok) {
@@ -1482,6 +1527,7 @@ window.__ModuleLoader__.load({
       const ttsReady = Boolean(tts && tts.enabled && ttsForm && !ttsOff && tts.provider === ttsForm.provider)
       const ttsPresets = tts && Array.isArray(tts.presets) ? tts.presets : []
       const memSessions = memInfo && Array.isArray(memInfo.sessions) ? memInfo.sessions.length : 0
+      const memPeers = memInfo && Array.isArray(memInfo.peers) ? memInfo.peers : []
       const qqServiceOk = Boolean(mem && mem.qqService && mem.qqService.available)
       const engineMountState = (id) => (mem && Array.isArray(mem.engines) ? mem.engines.find((e) => e && e.id === id) : null)
       const engineRow = (id, label, loaded, loadedDetail, command) => {
@@ -1545,6 +1591,10 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '需要绑定机器人时点右上角「扫码绑定机器人」。')
       })()
 
+      // 网关补丁这次启动刚打上 / 刚升级：要重启一次 DSH 才加载到（不然 QQ 卡片、会话分开都还是旧行为）
+      const patchNotice = mem && mem.qqbotPatch && mem.qqbotPatch.changed
+        ? h('div', { className: 'dc-banner', role: 'status' }, 'QQ 网关补丁已更新（QQ 卡片、私聊 / 群聊分开记忆），重启一次 DSH 后才生效。')
+        : null
       const loadNotice = loaded && loadErrors.length
         ? h('div', { className: 'dc-banner', role: 'status' }, '这些接口这次没响应，页面上对应的数据可能是旧的或空的：' + loadErrors.join('、') + '。缺插件看「环境」页；刚装的需要刷新或重启 DSH。')
         : null
@@ -1574,6 +1624,7 @@ window.__ModuleLoader__.load({
             }, label))),
 
           h('div', { id: 'dc-panel', role: 'tabpanel', 'aria-labelledby': 'dc-tab-' + tab },
+          patchNotice,
           loadNotice,
 
           tab === 'home' ? h('div', null,
@@ -1623,6 +1674,7 @@ window.__ModuleLoader__.load({
               modelsInfo, pick: globalPick, saved: globalModel && globalModel.saved, busy,
               onPick: setGlobalPick, onSave: saveGlobalModel, onClear: clearGlobalModel,
             }),
+            h(ModelInputCard, { caps: modelCaps, busy, onSet: setModelInputType, onRefresh: loadModelCaps }),
             h(Card, {
               title: 'QQ 绑定',
               sub: !agent ? (loading ? '读取中…' : 'dsh-agent-md 没响应') : (qq && qq.installed ? (qq.running ? '网关运行中' : '网关未运行') : '网关未加载'),
@@ -1686,18 +1738,27 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dc-grid' },
               h(Card, null, h(Metric, { loading: !world && loading, value: worldMemory.turns != null ? worldMemory.turns : 0, unit: '轮', label: '已经记住的最近对话' })),
               h(Card, null, h(Metric, { loading: !world && loading, value: worldMemory.records != null ? worldMemory.records : 0, label: '归档消息' })),
-              h(Card, null, h(Metric, { loading: !mem && loading, value: memSessions, unit: '个', label: '参与记忆的对话' })),
+              h(Card, null, h(Metric, { loading: !mem && loading, value: memSessions, unit: '个', label: '参与记忆的对话（所有 QQ 聊天合计）' })),
               h(Card, null, h(Metric, { loading: !world && loading, value: !world ? '没连上' : (worldRunning ? '运行中' : '停着'), label: '记忆引擎' }))),
+            h(Card, { title: '按 QQ 聊天分组', sub: '私聊和每个群各一组：各记各的，不会串', className: 'dc-span-all' },
+              memPeers.length
+                ? h('div', { className: 'dc-list' }, memPeers.map((p) => h('div', { key: p.peerKey, className: 'dc-item' },
+                  h('div', { className: 'dc-item-main' },
+                    h('div', { className: 'dc-item-title' }, (p.scope === 'group' ? '群聊' : '私聊') + ' · ' + String(p.peerId || '').slice(-8)),
+                    h('div', { className: 'dc-item-sub' }, '记忆对话 ' + p.sessions + ' 个 · ' + (p.mirrorInfo && p.mirrorInfo.exists ? '镜像更新于 ' + fmtTime(p.mirrorInfo.updatedAt) : '还没有镜像'))),
+                  p.current ? h(Badge, null, '当前 ' + String(p.current).slice(-8)) : null)))
+                : h('div', { className: 'dc-empty' }, !mem ? (loading ? '读取中…' : '读不到 /api/companion/state。') : '还没有 QQ 聊天记忆；在 QQ 里说句话就会开始记。')),
             h('div', { className: 'dc-split', style: { marginTop: '16px' } },
-              h(Card, { title: '记忆镜像', sub: '只给 QQ 当前对话读；你也能直接翻（只显示最后一段）' },
+              h(Card, { title: '记忆镜像', sub: '每个 QQ 聊天各一份，这里显示最近更新的那份（只显示最后一段）' },
                 memInfo && memInfo.mirrorInfo && memInfo.mirrorInfo.exists
                   ? h('pre', { className: 'dc-pre', style: { maxHeight: '420px' }, tabIndex: 0, 'aria-label': '记忆镜像内容' }, memInfo.mirror || '（镜像文件是空的）')
-                  : h('div', { className: 'dc-empty' }, !mem ? (loading ? '读取中…' : '读不到 /api/companion/state。') : '还没有记忆镜像。先把一个对话接到 QQ、在 QQ 里说句话。')),
+                  : h('div', { className: 'dc-empty' }, !mem ? (loading ? '读取中…' : '读不到 /api/companion/state。') : '还没有记忆镜像。在 QQ 里说句话就会生成。')),
               h(Card, { title: '规则', sub: '简单说' },
                 h('div', { className: 'dc-note', style: { lineHeight: '1.9', whiteSpace: 'pre-line' } },
-                  '· 只有 QQ 当前绑定的那个对话会注入记忆；\n· 较早的对话只作为「以前说过的话」被读取，不会写入；\n· 别的对话既不会读，也不会写这份记忆；\n· 镜像文件在本机 .dsh/agents/qq-memory.md。'),
+                  '· 私聊和每个群各自一组记忆，只读自己这个聊天用过的对话；\n· 换过对话（比如悄悄开新窗口）时，上一段只作为「以前说过的话」被读取；\n· 别的 QQ 聊天不会读到这边说的话；\n· 私聊镜像在 .dsh/agents/qq-memory.md，群聊是 qq-memory-group-<群号后8位>.md。'),
                 h('div', { className: 'dc-row', style: { marginTop: '12px' } },
                   h(Btn, { icon: 'copy', disabled: !(memInfo && memInfo.mirrorPath), onClick: () => copy(memInfo && memInfo.mirrorPath, '镜像文件路径') }, '复制镜像路径'),
+                  h(Btn, { icon: 'copy', disabled: !(memInfo && memInfo.path), onClick: () => copy(memInfo && memInfo.path, '记忆清单路径') }, '复制清单路径'),
                   h(Btn, { icon: 'memory', onClick: () => load() }, '刷新'))))) : null,
 
           tab === 'bili' ? h('div', { className: 'dc-split' },
