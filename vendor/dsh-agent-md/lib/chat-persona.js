@@ -169,21 +169,27 @@ export function removeChatPersona(peerKey) {
 /** 列出所有 QQ 会话（私聊 + 每个群），带人格状态；给设置页用。 */
 export function listChats() {
   const sessions = readQqSessions()
+  const gatewayPeers = readQqPeerSessions()
   const registry = readChatRegistry()
+  const keys = new Set([...Object.keys(sessions), ...Object.keys(gatewayPeers), ...Object.keys(registry)])
   const out = []
-  for (const [peerKey, sessionId] of Object.entries(sessions)) {
-    const meta = parsePeerKey(peerKey) || {}
+  for (const peerKey of keys) {
+    const meta = parsePeerKey(peerKey)
+    if (meta === null) continue
     const found = readChatPersona(peerKey)
     const reg = registry[peerKey] || {}
+    const gateway = gatewayPeers[peerKey]
     out.push({
       peerKey,
       scope: meta.scope || '',
       peerId: meta.peerId || '',
       appId: meta.appId || '',
-      sessionId: String(sessionId || ''),
+      sessionId: String((gateway && gateway.current) || sessions[peerKey] || ''),
       label: reg.label || '',
       hasPersona: found !== null,
       chars: found === null ? 0 : found.chars,
+      // 页面要把已保存的人格正文填回输入框；不带 content 的话第二次打开就是一片空白。
+      content: found === null ? '' : found.content,
       updatedAt: reg.updatedAt || null,
       file: chatPersonaFile(peerKey),
     })

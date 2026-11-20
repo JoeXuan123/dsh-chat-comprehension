@@ -185,6 +185,14 @@ window.__ModuleLoader__.load({
       .dc-switch-state { min-width: 14px; text-align: right; font-family: var(--cy-mono); font-size: 11px; font-weight: 700; color: var(--cy-faint); }
       .dc-switch-state[data-on] { color: var(--cy-cyan); text-shadow: 0 0 8px rgba(0, 240, 255, .7); }
 
+      .dc-meme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
+      .dc-meme-card { background: var(--cy-sunken); border: 1px solid var(--cy-line); border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+      .dc-meme-thumb { width: 100%; height: 120px; object-fit: contain; border-radius: 8px; background: rgba(0, 0, 0, .25); }
+      .dc-meme-meta { min-width: 0; }
+      .dc-meme-meta .dc-item-title { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dc-meme-card .dc-row { gap: 6px; }
+      .dc-meme-upload { margin-top: 12px; padding: 10px; border: 1px dashed var(--cy-line-strong); border-radius: 12px; }
+
       .dc-block { background: var(--cy-sunken); border: 1px solid var(--cy-line); border-radius: 16px; overflow: hidden; transition: border-color .15s, box-shadow .15s; }
       .dc-block[data-on] { border-color: var(--cy-cyan); box-shadow: 0 0 18px -8px rgba(0, 240, 255, .9); background: rgba(0, 240, 255, .04); }
       .dc-block-head { display: flex; align-items: center; gap: 10px; padding: 11px 13px; cursor: pointer; border-radius: 16px; }
@@ -269,6 +277,8 @@ window.__ModuleLoader__.load({
       if (name === 'link') return h('svg', common, h('path', { d: 'M10 13a4 4 0 0 0 5.7 0l2.3-2.3a4 4 0 0 0-5.7-5.7L11 6.3M14 11a4 4 0 0 0-5.7 0L6 13.3a4 4 0 0 0 5.7 5.7l1.3-1.3' }))
       if (name === 'copy') return h('svg', common, h('path', { d: 'M9 9h11v11H9z' }), h('path', { d: 'M5 15V4h11' }))
       if (name === 'open') return h('svg', common, h('path', { d: 'M14 4h6v6M20 4l-9 9M18 13v6H5V6h6' }))
+      if (name === 'search') return h('svg', common, h('circle', { cx: 11, cy: 11, r: 6 }), h('path', { d: 'M15.5 15.5L20 20' }))
+      if (name === 'trash') return h('svg', common, h('path', { d: 'M4.5 6.5h15M9 6.5V4.5h6v2M7 6.5l1 13h8l1-13M10 10v6M14 10v6' }))
       return h('svg', common, h('circle', { cx: 12, cy: 12, r: 8 }))
     }
 
@@ -515,7 +525,7 @@ window.__ModuleLoader__.load({
       const options = pick.provider ? (providerModels[pick.provider] || []) : []
       return h(Card, {
         title: '默认模型（全局）',
-        sub: '在这里选一次：QQ 消息、B站 值班都用它；下面某个会话单独指定时以那个为准',
+        sub: '只影响接入 QQ 的对话和 B站 值班；网页里其他对话的默认模型不会变。下面某个 QQ 会话单独指定时以那个为准',
       },
         h('div', { className: 'dc-row' },
           h('div', { style: { flex: 1 } },
@@ -587,7 +597,8 @@ window.__ModuleLoader__.load({
               chats.map((c) => {
                 const peerKey = c.peerKey
                 const draftText = draft[peerKey]
-                const shown = draftText === undefined ? '' : draftText
+                // 已保存的人格正文由 /chats 一起带回来：第二次打开页面要把内容填回输入框
+                const shown = draftText === undefined ? String(c.content || '') : draftText
                 const saved = modelOf(peerKey)
                 const sel = modelSel[peerKey] || { provider: saved.provider || '', model: saved.model || '', reasoningEffort: saved.reasoningEffort || '' }
                 const providerOptions = providers.length ? providers : Object.keys(providerModels).map((id) => ({ id, label: id }))
@@ -647,7 +658,7 @@ window.__ModuleLoader__.load({
                       saved.provider ? h(Btn, { icon: 'refresh', disabled: busy['chatm-del-' + peerKey], onClick: () => onDeleteModel(peerKey) }, '恢复默认模型') : null,
                       h('span', { className: 'dc-note' }, '只影响这个会话，不动全局默认')),
                     h('div', { className: 'dc-note', style: { marginTop: '6px' } },
-                      '工作区决定它读哪个人格、能操作哪些文件；改完需要重建这个 QQ 会话才生效 —— 重启一次 DSH，或在 QQ 里让它开新会话。')))
+                      '工作区决定它读哪个人格、能操作哪些文件。保存后会自动把当前 QQ 会话切到新目录（历史保留）；如果提示没切成功，下一条消息也会按新目录重建。')))
               })))
     }
 
@@ -704,6 +715,8 @@ window.__ModuleLoader__.load({
       const [selectedChat, setSelectedChat] = useState('')
       const [expandedChats, setExpandedChats] = useState({})
       const [showAllChats, setShowAllChats] = useState(false)
+      // 「要把选中的对话接到哪个 QQ 聊天」：私聊 / 每个群分别选，不再默认只接私聊
+      const [bindPeer, setBindPeer] = useState('')
       const [chatProfiles, setChatProfiles] = useState(null)
       const [setupPlan, setSetupPlan] = useState(null)
       const [setupState, setSetupState] = useState(null)
@@ -739,6 +752,11 @@ window.__ModuleLoader__.load({
       const [meme, setMeme] = useState(null)
       const [memeStatus, setMemeStatus] = useState('idle')
       const [memeBusy, setMemeBusy] = useState('')
+      // 图库管理：当前查看的图库、分类 / 搜索词、正在编辑的那张、上传表单
+      const [memeView, setMemeView] = useState(null)
+      const [memeQs, setMemeQs] = useState({ packId: '', tag: '', q: '' })
+      const [memeEdit, setMemeEdit] = useState(null)
+      const [memeUpload, setMemeUpload] = useState({ fileName: '', dataBase64: '', tag: '', caption: '', keywords: '' })
       const [doctor, setDoctor] = useState(null)
       const sessionsSnap = useServiceList('sessions')
       const workspacesSnap = useServiceList('workspaces')
@@ -874,9 +892,9 @@ window.__ModuleLoader__.load({
           if (!alive.current || !d) return
           setGlobalModel(d)
           const saved = d.saved || {}
-          const live = d.live || {}
-          const provider = saved.provider || live.provider || ''
-          const model = saved.model || live.model || ''
+          // 没保存过就空着（= 跟随 DSH 默认）；不要拿 DSH 全局默认回填，否则看起来像被插件改过
+          const provider = saved.provider || ''
+          const model = saved.model || ''
           setGlobalPick((prev) => (prev.provider === provider && prev.model === model ? prev : { provider, model }))
         } catch { /* 旧宿主没有这个接口 */ }
       }, [])
@@ -894,7 +912,8 @@ window.__ModuleLoader__.load({
         try {
           const r = await post(CC + '/model', { provider: globalPick.provider, model: globalPick.model })
           if (r && r.ok) {
-            say('默认模型已保存' + (r.applied ? '，已作为全局默认' : '') + (r.applyError ? '（但写入 DSH 默认失败：' + r.applyError + '）' : ''), 'ok')
+            const live = r && r.applied && Number(r.applied.changed) > 0 ? '，正在用的 ' + r.applied.changed + ' 个 QQ 会话已立刻切换' : ''
+            say('QQ 默认模型已保存' + live + '（只影响接入 QQ 的对话和 B站 值班）', 'ok')
           } else say('保存失败：' + String((r && r.error) || '未知'), 'err')
           await loadGlobalModel()
         } catch (error) { say('保存失败：' + errText(error), 'err') }
@@ -903,7 +922,7 @@ window.__ModuleLoader__.load({
       const clearGlobalModel = useCallback(() => runBusy('global-model-clear', async () => {
         try {
           await post(CC + '/model/clear', {})
-          say('已清除默认模型，回到 DSH 自己的默认', 'ok')
+          say('已清除。QQ 新会话改为跟随 DSH 自己的默认模型', 'ok')
           await loadGlobalModel()
         } catch (error) { say('清除失败：' + errText(error), 'err') }
       }), [runBusy, loadGlobalModel, say])
@@ -943,6 +962,19 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
+      const loadMemeView = useCallback(async (query) => {
+        const q = query || {}
+        try {
+          const qs = new URLSearchParams()
+          if (q.packId) qs.set('packId', q.packId)
+          if (q.tag) qs.set('tag', q.tag)
+          if (q.q) qs.set('q', q.q)
+          const url = '/dsh-memes-api' + (qs.toString() ? '?' + qs.toString() : '')
+          const d = await get(url)
+          if (alive.current && d && d.ok) setMemeView(d)
+        } catch (error) { say('读图库失败：' + errText(error), 'err') }
+      }, [say])
+
       const checkDoctor = useCallback(() => runBusy('doctor-check', async () => {
         try {
           const d = await get(CC + '/doctor')
@@ -965,6 +997,8 @@ window.__ModuleLoader__.load({
           const r = await post(AG + '/chats/persona', { peerKey, text })
           if (r && r.ok) say('这个 QQ 会话的人格已保存', 'ok')
           else say('保存失败：' + String((r && r.error) || '未知'), 'err')
+          // 保存成功后清掉本地草稿，重新用服务端正文（否则重开页面/刷新时会显示旧草稿）
+          setChatDraft((prev) => { const next = { ...prev }; delete next[peerKey]; return next })
           await loadChats()
         } catch (error) { say('保存失败：' + errText(error), 'err') }
       }), [runBusy, chatDraft, loadChats, say])
@@ -981,8 +1015,12 @@ window.__ModuleLoader__.load({
       const saveChatWorkspace = useCallback((peerKey, cwd) => runBusy('chatw-' + peerKey, async () => {
         try {
           const r = await post(AG + '/chats/workspace', { peerKey, cwd: String(cwd || '') })
-          if (r && r.ok) say(r.cwd ? '这个 QQ 会话已指定工作区；重启 DSH 后生效' : '已恢复成 QQ 网关默认目录', 'ok')
-          else say('保存失败：' + String((r && r.error) || '未知'), 'err')
+          if (r && r.ok) {
+            const applied = r.applied || {}
+            say(r.cwd
+              ? (applied.unchanged ? '工作区没变' : '这个 QQ 会话的工作区已保存' + (applied.rebuilt ? '，当前会话已切到新目录（历史保留）' : '，下一条消息会按新目录重建会话'))
+              : '已恢复成 QQ 网关默认目录', 'ok')
+          } else say('保存失败：' + String((r && r.error) || '未知'), 'err')
           await loadChats()
         } catch (error) { say('保存失败：' + errText(error), 'err') }
       }), [runBusy, loadChats, say])
@@ -1058,12 +1096,12 @@ window.__ModuleLoader__.load({
         if (tab === 'voice') { loadTts(); loadLocalTts(); loadVoices() }
         if (tab === 'bili' || tab === 'home') loadVideo()
         if (tab === 'chat') loadChats()
-        if (tab === 'meme') loadMeme()
+        if (tab === 'meme') { loadMeme(); loadMemeView({}) }
         if (tab === 'doctor') { checkDoctor(); loadVideo(); loadSetup(); loadModels() }
         if (tab === 'bili' || tab === 'chat') { loadModels() }
         if (tab === 'chat') loadModelCaps()
         if (tab === 'chat') loadGlobalModel()
-      }, [tab, loadTts, loadLocalTts, loadVoices, loadVideo, loadMeme, loadChats, checkDoctor, loadSetup, loadModels, loadModelCaps, loadGlobalModel])
+      }, [tab, loadTts, loadLocalTts, loadVoices, loadVideo, loadMeme, loadMemeView, loadChats, checkDoctor, loadSetup, loadModels, loadModelCaps, loadGlobalModel])
 
       // 一键安装在跑：每 2 秒拉一次进度（只在「环境」页开着时）。
       const setupRunning = Boolean(setupState && setupState.running)
@@ -1257,18 +1295,19 @@ window.__ModuleLoader__.load({
       }, [say])
 
       // 绑定 / 解绑共用一个忙碌标记：两者不会同时在路上。
-      const bindQqChat = useCallback((id) => {
+      const bindQqChat = useCallback((id, peerKey) => {
         if (!id) { say('先选一个对话', 'err'); return undefined }
+        if (!peerKey) { say('先选要接的 QQ 聊天（私聊 / 群聊）', 'err'); return undefined }
         return runBusy('qq', async () => {
           try {
-            const r = await post(AG + '/qq/bind', { sessionId: id, cwd })
+            const r = await post(AG + '/qq/bind', { sessionId: id, peerKey, cwd })
             say(r && r.ok ? '已把这个对话接到 QQ' : ('已写入绑定；' + ((r && r.reload && r.reload.message) || '网关重载后生效')), r && r.ok ? 'ok' : 'err')
             await load()
           } catch (error) { say('绑定失败：' + errText(error), 'err') }
         })
       }, [runBusy, cwd, load, say])
 
-      const bindQq = useCallback(() => bindQqChat(selectedChat), [bindQqChat, selectedChat])
+      const bindQq = useCallback(() => bindQqChat(selectedChat, bindPeer), [bindQqChat, selectedChat, bindPeer])
 
       const toggleChat = useCallback((id) => {
         setSelectedChat(id)
@@ -1276,8 +1315,12 @@ window.__ModuleLoader__.load({
       }, [])
 
       const unbindQq = useCallback(() => runBusy('qq', async () => {
-        try { await post(AG + '/qq/unbind', {}); say('已解除 QQ 绑定', 'ok'); await load() } catch (error) { say('解绑失败：' + errText(error), 'err') }
-      }), [runBusy, load, say])
+        try {
+          await post(AG + '/qq/unbind', bindPeer ? { peerKey: bindPeer } : {})
+          say('已解除 QQ 绑定', 'ok')
+          await load()
+        } catch (error) { say('解绑失败：' + errText(error), 'err') }
+      }), [runBusy, load, say, bindPeer])
 
       const biliPatch = useCallback(async (patch) => {
         try { await post(BILI + '/config', patch); await load() } catch (error) { say('保存失败：' + errText(error), 'err') }
@@ -1410,6 +1453,68 @@ window.__ModuleLoader__.load({
         } catch (error) { say('表情包设置失败：' + errText(error), 'err') } finally { if (alive.current) setMemeBusy('') }
       }, [say])
 
+      /** 图库管理的写操作（上传 / 编辑 / 删除 / 扫描 / 切换图库）。 */
+      const memeManage = useCallback((op, extra, reload) => runBusy('meme-' + op, async () => {
+        try {
+          const r = await post('/dsh-memes-api', { op, ...(extra || {}) })
+          if (r && r.ok) {
+            say((r && r.message) || (op === 'delete' ? '已删除' : op === 'update' ? '已保存' : '已完成'), 'ok')
+            if (r.packId !== undefined || r.packs) setMeme(r)
+            await loadMeme()
+            await loadMemeView(reload || memeQs)
+          } else {
+            say('操作失败：' + String((r && (r.error || r.message)) || '未知'), 'err')
+          }
+          return r
+        } catch (error) { say('操作失败：' + errText(error), 'err'); return null }
+      }), [runBusy, say, memeQs, loadMeme, loadMemeView])
+
+      const pickMemeFile = useCallback((file) => {
+        if (!file) return
+        if (file.size > 8 * 1024 * 1024) { say('图片太大（最多 8MB）', 'err'); return }
+        const reader = new FileReader()
+        reader.onload = () => {
+          const raw = String(reader.result || '')
+          setMemeUpload((u) => ({ ...u, fileName: file.name, dataBase64: raw.slice(raw.indexOf(',') + 1) }))
+        }
+        reader.onerror = () => say('读不到这个文件', 'err')
+        reader.readAsDataURL(file)
+      }, [say])
+
+      const uploadMeme = useCallback(() => {
+        const fileName = String(memeUpload.fileName || '')
+        const tag = String(memeUpload.tag || '').trim().toLowerCase()
+        if (!memeUpload.dataBase64) { say('先选一张图片', 'err'); return }
+        if (!/^[a-z0-9_-]{1,40}$/.test(tag)) { say('分类只能用小写字母 / 数字 / - / _', 'err'); return }
+        const pending = memeManage('upload', {
+          fileName,
+          tag,
+          caption: memeUpload.caption,
+          keywords: memeUpload.keywords,
+          dataBase64: memeUpload.dataBase64,
+        }, memeQs)
+        const done = (r) => {
+          if (alive.current) setMemeUpload({ fileName: '', dataBase64: '', tag: '', caption: '', keywords: '' })
+          // 内置图库上传会自动落到「我的收藏」：跟过去，不然刚传的图在当前图库里看不到
+          if (r && r.message && String(r.message).includes('我的收藏')) {
+            void memeManage('setPack', { packId: 'dsh-meme-user' }, {})
+          }
+        }
+        return pending && typeof pending.then === 'function' ? pending.then(done) : pending
+      }, [memeUpload, memeManage, memeQs, say])
+
+      const saveMemeEdit = useCallback(() => {
+        if (!memeEdit) return
+        const pending = memeManage('update', {
+          path: memeEdit.path,
+          tag: memeEdit.tag,
+          caption: memeEdit.caption,
+          keywords: memeEdit.keywords,
+        }, memeQs)
+        const done = () => { if (alive.current) setMemeEdit(null) }
+        return pending && typeof pending.then === 'function' ? pending.then(done) : pending
+      }, [memeEdit, memeManage, memeQs])
+
       const pickTtsProvider = useCallback((id) => {
         const preset = (tts && Array.isArray(tts.presets) ? tts.presets : []).find((x) => x.id === id)
         setTtsForm((form) => ({
@@ -1504,9 +1609,15 @@ window.__ModuleLoader__.load({
       }), [runBusy, say, loadVideo, checkDoctor, tab])
 
       const qq = (agent && agent.qq) ? agent.qq : null
-      const qqPeer = qq && Array.isArray(qq.peers) ? (qq.peers.find((p) => p.boundSessionId) || qq.peers[0]) : null
-      const boundSession = qqPeer && qqPeer.boundSessionId ? qqPeer.boundSessionId : ''
+      const qqPeers = qq && Array.isArray(qq.peers) ? qq.peers : []
+      const boundPeers = qqPeers.filter((p) => p.boundSessionId)
+      // 当前选中的「要接哪个 QQ 聊天」：优先用户选的，否则已绑定的那个 / 第一个
+      const bindPeerKey = qqPeers.some((p) => p.key === bindPeer) ? bindPeer : (((boundPeers[0] || qqPeers[0] || {}).key) || '')
+      const bindPeerInfo = qqPeers.find((p) => p.key === bindPeerKey) || null
+      const boundSession = bindPeerInfo && bindPeerInfo.boundSessionId ? bindPeerInfo.boundSessionId : ''
       const boundTitle = boundSession ? (((conversations.find((c) => c.id === boundSession) || {}).title) || boundSession) : ''
+      const peerOfSession = (sid) => qqPeers.find((p) => p.boundSessionId === sid) || null
+      const peerLabel = (p) => (p && p.scope === 'group' ? '群聊' : '私聊') + ' · ' + String((p && p.peerId) || '').slice(-8)
       const selectedTitle = selectedChat ? (((conversations.find((c) => c.id === selectedChat) || {}).title) || selectedChat) : ''
       const memInfo = mem && mem.memory ? mem.memory : null
       const biliCfg = bili && bili.config ? bili.config : {}
@@ -1682,11 +1793,26 @@ window.__ModuleLoader__.load({
             },
               h('div', { className: 'dc-row' },
                 h(Badge, { tone: qq && qq.running ? 'ok' : 'warn' }, qq && qq.installed ? (qq.running ? '网关运行中' : '网关未运行') : '网关未加载'),
-                h('div', { style: { flex: 1 } }),
-                h(Btn, { icon: 'link', kind: 'primary', disabled: busy.qq || selectedChat === '', onClick: bindQq }, boundSession === selectedChat && selectedChat !== '' ? '已接到这个对话' : '把选中的对话接到 QQ'),
-                boundSession ? h(Btn, { icon: 'link', onClick: unbindQq, disabled: busy.qq }, '解除绑定') : null),
-              h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '当前接在：' + (boundTitle || '还没接任何对话') + '；选中：' + (selectedTitle || '没选')),
-              qqPeer ? h('div', { className: 'dc-note', style: { marginTop: '4px' } }, '账号：' + (qqPeer.scope === 'group' ? '群聊' : '私聊') + ' · ' + String(qqPeer.peerId || '').slice(-6)) : null,
+                h('div', { style: { flex: 1 } })),
+              qqPeers.length ? h('div', { style: { marginTop: '10px' } },
+                h('label', { className: 'dc-label', htmlFor: 'dc-bind-peer' }, '要接哪个 QQ 聊天（私聊 / 群聊分开选）'),
+                h('select', { id: 'dc-bind-peer', className: 'dc-select', value: bindPeerKey, onChange: (e) => setBindPeer(e.target.value) },
+                  qqPeers.map((p) => h('option', { key: p.key, value: p.key },
+                    peerLabel(p) + (p.boundSessionId ? '（已接到对话）' : '')))),
+                h('div', { className: 'dc-note', style: { marginTop: '6px' } },
+                  '选中的对话：' + (selectedTitle || '还没选') + ' · 要接到：' + (bindPeerInfo ? peerLabel(bindPeerInfo) : '—')),
+                h('div', { className: 'dc-row', style: { marginTop: '8px' } },
+                  h(Btn, { icon: 'link', kind: 'primary', disabled: busy.qq || selectedChat === '' || !bindPeerKey, onClick: bindQq }, bindPeerInfo && bindPeerInfo.boundSessionId === selectedChat && selectedChat !== '' ? '这个对话就接在这里' : '把选中的对话接到这个 QQ 聊天'),
+                  bindPeerInfo && bindPeerInfo.boundSessionId ? h(Btn, { icon: 'link', onClick: unbindQq, disabled: busy.qq }, '解除这个聊天的绑定') : null))
+                : h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '还没有记录到任何 QQ 聊天：先在 QQ 里给机器人发一条消息（私聊或群里 @ 它），再回来。'),
+              boundPeers.length ? h('div', { style: { marginTop: '12px' } },
+                h('div', { className: 'dc-label' }, '当前绑定（私聊 / 群聊分开显示）'),
+                h('div', { className: 'dc-list' }, boundPeers.map((p) => h('div', { key: p.key, className: 'dc-item' },
+                  h('div', { className: 'dc-item-main' },
+                    h('div', { className: 'dc-item-title' }, peerLabel(p) + ' → ' + (((conversations.find((c) => c.id === p.boundSessionId) || {}).title) || p.boundSessionId)),
+                    h('div', { className: 'dc-item-sub' }, p.scope === 'group' ? '群聊' : '私聊')),
+                  h(Badge, { tone: p.scope === 'group' ? 'warn' : 'ok' }, p.scope === 'group' ? '群聊' : '私聊')))))
+                : h('div', { className: 'dc-note', style: { marginTop: '10px' } }, '当前没有绑定任何 QQ 聊天。'),
               mem && mem.qqbotPatch ? h('div', { className: 'dc-note', style: { marginTop: '4px' } }, '网关补丁：' + (mem.qqbotPatch.patched ? '已打（' + (mem.qqbotPatch.version || '0.5.3') + '）' : (mem.qqbotPatch.found ? '未打，到「环境」页点「打 QQ 网关补丁」' : '没装 QQ 网关'))) : null,
               qqBindPanel),
             h(Card, {
@@ -1699,7 +1825,8 @@ window.__ModuleLoader__.load({
               conversations.length ? h('div', { className: 'dc-list' },
                 (showAllChats ? conversations : conversations.slice(0, 3)).map((c) => {
                   const expanded = Boolean(expandedChats[c.id])
-                  const isBound = c.id === boundSession
+                  const boundPeerOfChat = peerOfSession(c.id)
+                  const isBound = Boolean(boundPeerOfChat)
                   const stop = (e) => { if (e && e.stopPropagation) e.stopPropagation() }
                   return h('div', { key: c.id, className: 'dc-block', 'data-on': selectedChat === c.id ? '' : undefined },
                     h('div', {
@@ -1711,14 +1838,14 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'dc-caret', 'data-open': expanded ? '' : undefined, 'aria-hidden': true }, '▸'),
                       h('div', { className: 'dc-item-main' },
                         h('div', { className: 'dc-item-title', title: c.title }, c.title),
-                        h('div', { className: 'dc-item-sub' }, fmtTime(c.updatedAt) + (c.running ? ' · 运行中' : '') + (isBound ? ' · QQ 正在用' : ''))),
-                      isBound ? h(Badge, { tone: 'ok' }, 'QQ') : null),
+                        h('div', { className: 'dc-item-sub' }, fmtTime(c.updatedAt) + (c.running ? ' · 运行中' : '') + (isBound ? ' · QQ ' + (boundPeerOfChat.scope === 'group' ? '群聊' : '私聊') + '正在用' : ''))),
+                      isBound ? h(Badge, { tone: boundPeerOfChat.scope === 'group' ? 'warn' : 'ok' }, 'QQ ' + (boundPeerOfChat.scope === 'group' ? '群聊' : '私聊')) : null),
                     expanded ? h('div', { className: 'dc-block-body', id: 'dc-chat-' + c.id },
                       h('div', { className: 'dc-note', style: { wordBreak: 'break-all' } }, 'ID：' + c.id),
                       h('div', { className: 'dc-note', style: { wordBreak: 'break-all' } }, '目录：' + (c.cwd || '—')),
                       h('div', { className: 'dc-row', style: { marginTop: '4px' } },
                         h(Btn, { icon: 'open', onClick: (e) => { stop(e); openChat(c.id) } }, '打开'),
-                        h(Btn, { icon: 'link', kind: 'primary', disabled: busy.qq || isBound, onClick: (e) => { stop(e); bindQqChat(c.id) } }, isBound ? '已接到 QQ' : '接到 QQ'),
+                        h(Btn, { icon: 'link', kind: 'primary', disabled: busy.qq || isBound, onClick: (e) => { stop(e); bindQqChat(c.id, bindPeerKey) } }, isBound ? '已接到 QQ' : '接到选中的 QQ 聊天'),
                         h(Btn, { icon: 'copy', onClick: (e) => { stop(e); copy(c.id, '对话 ID') } }, '复制 ID'))) : null)
                 }))
                 : h('div', { className: 'dc-empty' }, !sessionsSnap ? '读取对话列表中…' : (cwd === '' ? '先在「人格」页选一个项目' : '还没有对话；点右上角「新建」')),
@@ -1909,10 +2036,10 @@ window.__ModuleLoader__.load({
           tab === 'meme' ? h('div', { className: 'dc-split' },
             h(Card, { title: '表情包（dsh-meme）', sub: meme ? '已装 v' + (meme.pluginVersion || '?') : (memeStatus === 'missing' ? '还没装上' : memeStatus === 'error' ? '读取失败' : '读取中…') },
               meme ? h('div', null,
-                meme.promptEnabled === false ? h('div', { className: 'dc-banner' }, 'AI 斗图已关闭：模型不会主动发图，手动选图还在') : null,
+                meme.promptEnabled === false ? h('div', { className: 'dc-banner' }, 'AI 斗图已关闭：模型不会主动发图；图库和手动发送工具还在') : null,
                 h(ToggleRow, {
                   label: 'AI 主动斗图',
-                  note: '关掉后模型不再主动配图/发图；手动选择器还在',
+                  note: '关掉后模型不再主动配图/发图；send_meme 工具和图库不受影响',
                   on: meme.promptEnabled !== false,
                   onChange: (v) => memeOp('setPromptEnabled', { enabled: v }),
                   disabled: Boolean(memeBusy),
@@ -1933,7 +2060,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'dc-row', style: { marginTop: '12px' } },
                   h(Btn, { icon: 'open', onClick: () => window.open('/memes-panel', '_blank', 'noopener') }, '打开图库管理'),
                   h(Btn, { icon: 'refresh', disabled: memeStatus === 'loading', onClick: loadMeme }, '刷新')),
-                h('div', { className: 'dc-note', style: { marginTop: '10px' } }, '完整图库管理（上传 / 学图 / 导入导出 / 市场）在 /memes-panel；这里只放开关。'))
+                h('div', { className: 'dc-note', style: { marginTop: '10px' } }, '图库管理就在下面（添加 / 改描述 / 删除 / 扫描目录）；导入导出和图库市场仍在 /memes-panel。'))
                 : memeStatus === 'missing' ? h('div', null,
                   h('div', { className: 'dc-empty' }, 'dsh-meme 还没装；在插件页装上后这里会出现开关。'),
                   h(Btn, { icon: 'open', onClick: () => window.open('/plugins', '_blank', 'noopener') }, '打开插件页'))
@@ -1941,20 +2068,89 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dc-banner', 'data-tone': 'err' }, 'dsh-meme 没答上来；稍后点「刷新」再试。'),
                     h(Btn, { icon: 'refresh', onClick: loadMeme }, '刷新'))
                     : h('div', { className: 'dc-empty' }, '读取中…')),
+            h(Card, { title: '图库管理', sub: '添加 / 改描述 / 删除表情包（不用另外开面板）' },
+              !memeView ? h('div', { className: 'dc-empty' }, memeStatus === 'missing' ? 'dsh-meme 没装，图库管理用不了。' : '读取图库…')
+                : (() => {
+                  const packs = memeView.packs || []
+                  const activeId = (meme && meme.packId) || memeView.packId || ''
+                  const activeName = ((packs.find((p) => p.id === activeId) || {}).name) || activeId
+                  const viewingId = memeQs.packId || ''
+                  const isActiveView = viewingId === '' || viewingId === activeId
+                  const rows = memeView.memes || []
+                  return h('div', null,
+                    h('div', { className: 'dc-row', style: { gap: '10px', alignItems: 'flex-end', flexWrap: 'wrap' } },
+                      h('div', { style: { flex: '1 1 180px' } },
+                        h('label', { className: 'dc-label' }, '图库'),
+                        h('select', { className: 'dc-select', value: viewingId, onChange: (e) => { const v = e.target.value; setMemeQs((q) => ({ ...q, packId: v, tag: '', q: '' })); loadMemeView(v ? { packId: v } : {}) } },
+                          h('option', { value: '' }, '当前图库' + (activeName ? '（' + activeName + '）' : '')),
+                          packs.map((p) => h('option', { key: p.id, value: p.id }, (p.name || p.id) + '（' + (p.count || 0) + ' 张）')))),
+                      h('div', { style: { flex: '1 1 150px' } },
+                        h('label', { className: 'dc-label' }, '分类'),
+                        h('select', { className: 'dc-select', value: memeQs.tag, onChange: (e) => { const v = e.target.value; setMemeQs((q) => ({ ...q, tag: v })); loadMemeView({ ...(memeQs.packId ? { packId: memeQs.packId } : {}), tag: v, q: memeQs.q }) } },
+                          h('option', { value: '' }, '全部分类'),
+                          (memeView.tags || []).map((t) => h('option', { key: t, value: t }, t)))),
+                      h('div', { style: { flex: '2 1 200px' } },
+                        h('label', { className: 'dc-label' }, '搜描述 / 关键词'),
+                        h('div', { className: 'dc-row' },
+                          h('input', { className: 'dc-input', value: memeQs.q, placeholder: '例：猫 / 无语 / 笑', onChange: (e) => { const v = e.target.value; setMemeQs((q) => ({ ...q, q: v })) } }),
+                          h(Btn, { icon: 'search', onClick: () => loadMemeView(memeQs) }, '搜')))),
+                    !isActiveView ? h('div', { className: 'dc-banner', style: { marginTop: '10px' } },
+                      '正在查看别的图库：可以浏览，但要编辑 / 删除 / 上传，先把它设为当前图库。',
+                      h('div', { className: 'dc-row', style: { marginTop: '6px' } },
+                        h(Btn, { icon: 'check', kind: 'primary', disabled: Boolean(memeBusy), onClick: () => memeManage('setPack', { packId: viewingId }, {}) }, '设为当前图库'))) : null,
+                    rows.length ? h('div', { className: 'dc-meme-grid' }, rows.map((m) => {
+                      const editing = memeEdit && memeEdit.path === m.path
+                      return h('div', { key: m.path, className: 'dc-meme-card' },
+                        h('img', { className: 'dc-meme-thumb', src: m.url || '', alt: m.caption || '表情包', loading: 'lazy' }),
+                        h('div', { className: 'dc-meme-meta' },
+                          h('div', { className: 'dc-item-title', title: m.caption || m.path }, m.caption || m.file_name || m.path),
+                          h('div', { className: 'dc-item-sub' }, '#' + (m.tag || '未分类') + (m.keywords ? ' · ' + m.keywords : ''))),
+                        editing
+                          ? h('div', null,
+                            h('input', { className: 'dc-input', value: memeEdit.tag, placeholder: '分类（小写字母/数字/-/_）', onChange: (e) => setMemeEdit((x) => ({ ...x, tag: e.target.value })) }),
+                            h('input', { className: 'dc-input', style: { marginTop: '4px' }, value: memeEdit.caption, placeholder: '描述（模型看这个）', onChange: (e) => setMemeEdit((x) => ({ ...x, caption: e.target.value })) }),
+                            h('input', { className: 'dc-input', style: { marginTop: '4px' }, value: memeEdit.keywords, placeholder: '关键词（空格分隔）', onChange: (e) => setMemeEdit((x) => ({ ...x, keywords: e.target.value })) }),
+                            h('div', { className: 'dc-row', style: { marginTop: '4px' } },
+                              h(Btn, { icon: 'save', kind: 'primary', disabled: Boolean(memeBusy), onClick: saveMemeEdit }, '保存'),
+                              h(Btn, { onClick: () => setMemeEdit(null) }, '取消')))
+                          : h('div', { className: 'dc-row' },
+                            h(Btn, { icon: 'save', disabled: !isActiveView, onClick: () => setMemeEdit({ path: m.path, tag: m.tag || '', caption: m.caption || '', keywords: m.keywords || '' }) }, '编辑'),
+                            h(Btn, { icon: 'trash', kind: 'danger', disabled: !isActiveView, onClick: () => memeManage('delete', { path: m.path }, memeQs) }, '删除')))
+                    }))
+                      : h('div', { className: 'dc-empty', style: { marginTop: '10px' } }, '这个图库里还没有表情包：下面上传，或点「扫描图库目录」把手动拷进去的图片收进来。'),
+                    h('div', { className: 'dc-row', style: { marginTop: '10px', flexWrap: 'wrap' } },
+                      h(Btn, { icon: 'refresh', disabled: Boolean(memeBusy), onClick: () => memeManage('scanPack', { packId: activeId }, {}) }, '扫描图库目录'),
+                      h(Btn, { icon: 'refresh', disabled: Boolean(memeBusy), onClick: () => loadMemeView(memeQs) }, '刷新列表')),
+                    isActiveView ? h('div', { className: 'dc-meme-upload' },
+                      h('div', { className: 'dc-label', style: { marginTop: 0 } }, '添加表情包（自动存进「我的收藏」，升级不丢）'),
+                      h('input', { type: 'file', className: 'dc-input', accept: 'image/png,image/jpeg,image/gif,image/webp', onChange: (e) => { pickMemeFile(e.target.files && e.target.files[0]); e.target.value = '' } }),
+                      h('div', { className: 'dc-row', style: { marginTop: '6px', gap: '8px' } },
+                        h('input', { className: 'dc-input', value: memeUpload.tag, placeholder: '分类（必填）', onChange: (e) => setMemeUpload((u) => ({ ...u, tag: e.target.value })) }),
+                        h('input', { className: 'dc-input', value: memeUpload.caption, placeholder: '描述（模型看这个）', onChange: (e) => setMemeUpload((u) => ({ ...u, caption: e.target.value })) })),
+                      h('input', { className: 'dc-input', style: { marginTop: '6px' }, value: memeUpload.keywords, placeholder: '关键词（空格分隔，方便以后搜）', onChange: (e) => setMemeUpload((u) => ({ ...u, keywords: e.target.value })) }),
+                      h('div', { className: 'dc-row', style: { marginTop: '8px' } },
+                        h(Btn, { icon: 'save', kind: 'primary', disabled: Boolean(memeBusy) || !memeUpload.dataBase64 || !memeUpload.tag, onClick: uploadMeme }, memeUpload.dataBase64 ? '上传这张' : '先选一张图'),
+                        h('span', { className: 'dc-note' }, memeUpload.fileName || '支持 png / jpg / gif / webp，最大 8MB')),
+                      h('div', { className: 'dc-note', style: { marginTop: '6px' } }, '「大肥鱼」这类内置图库会随插件升级重置：要长期收藏请用「我的收藏」；动图 GIF 会保留动画。')) : null)
+                })()),
             h(Card, { title: '怎么用', sub: '装好之后' },
               h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
-                '· 输入框旁边会多一个表情入口，手动挑图；', h('br'),
-                '· 聊天里模型会按气氛主动配图；', h('br'),
-                '· 关掉上面的开关，模型就不再主动斗图，图库和手动入口都还在；', h('br'),
+                '· 聊天里模型会按气氛主动配图（send_meme 工具，不是聊天输入框里的按钮）；', h('br'),
+                '· 这里有 AI 主动斗图的开关，关掉后模型就不再主动发图；', h('br'),
+                '· 图库管理（添加 / 改描述 / 删除 / 扫描目录）就在上面；导入导出 / 图库市场在 /memes-panel；', h('br'),
                 '· QQ 发图需要 companionQq 通道（这里显示「已接」就说明服务在了）；', h('br'),
-                '· 如果表情包是刚刚热装的，重启一次 DSH 后 send_meme 才会切到 QQ 原生图片；', h('br'),
-                '· 热重载后先在 QQ 里发一句话，机器人有「最近聊天目标」才能发图。'))) : null,
+                '· 刚热装表情包后，重启一次 DSH，send_meme 才会切到 QQ 原生图片；', h('br'),
+                '· 重载后先在 QQ 里发一句话，机器人有「最近聊天目标」才能发图。'))) : null,
 
           tab === 'voice' ? h('div', { className: 'dc-split' },
             h('div', { className: 'dc-list', style: { gap: '16px' } },
-            h(Card, { title: '文字转语音', sub: !tts ? (ttsError ? '读取失败' : '读取中…') : (tts.provider === 'off' ? '已停用：QQ 只发文字' : (tts.enabled ? (tts.local ? '本地服务：' + ((ttsPresets.find((p) => p.id === tts.provider) || {}).name || tts.provider) : 'Key 已保存 ' + tts.keyHint) : (tts.needsKey ? (tts.hasKey ? '模型没填：QQ 只发文字' : '还没填 API Key') : '还没填服务地址'))) },
+            h(Card, { title: '文字转语音', sub: !tts ? (ttsError ? '读取失败' : '读取中…') : (tts.provider === 'off' ? '已停用：QQ 只发文字' : (tts.enabled ? (tts.local ? '本地服务：' + ((ttsPresets.find((p) => p.id === tts.provider) || {}).name || tts.provider) : (tts.sharedKey ? '用 DSH 里的 DeepSeek Key' : 'Key 已保存 ' + tts.keyHint)) : (tts.sharedKey ? (tts.sharedKeyReady ? '模型没填：QQ 只发文字' : 'DSH 里还没有 DeepSeek Key') : (tts.needsKey ? (tts.hasKey ? '模型没填：QQ 只发文字' : '还没填 API Key') : '还没填服务地址')))) },
               ttsError && !tts ? h('div', { className: 'dc-banner', 'data-tone': 'err' }, '读不到语音设置：' + ttsError) : null,
-              tts && !tts.enabled ? h('div', { className: 'dc-banner' }, '语音已关闭：QQ 回复只发文字' + (tts.provider === 'off' ? '（选的是「不启用」）' : tts.needsKey ? '（Key 或模型没填全）' : '（服务地址没填）')) : null,
+              tts && !tts.enabled ? h('div', { className: 'dc-banner' }, '语音已关闭：QQ 回复只发文字' + (tts.provider === 'off' ? '（选的是「不启用」）' : tts.sharedKey && !tts.sharedKeyReady ? '（DSH 里还没有 DeepSeek API Key）' : tts.needsKey ? '（Key 或模型没填全）' : '（服务地址没填）')) : null,
+              ttsForm && ttsForm.provider === 'deepseek' ? h('div', { className: 'dc-note', style: { marginTop: '6px' } },
+                tts && tts.deepseekKeyReady
+                  ? 'Key 不用填：直接用 DSH「设置 → 模型」里已经配好的 DeepSeek API Key。'
+                  : '还没读到 DeepSeek Key：先到 DSH「设置 → 模型」里把 DeepSeek 的 API Key 填一次，这里会自动共用。') : null,
               ttsForm ? h('div', null,
                 h('label', { className: 'dc-label', htmlFor: 'dc-tts-provider' }, '服务预设'),
                 h('select', { id: 'dc-tts-provider', className: 'dc-select', value: ttsForm.provider, onChange: (e) => { setTtsProbe(null); pickTtsProvider(e.target.value) } },
@@ -1962,7 +2158,7 @@ window.__ModuleLoader__.load({
                   h('optgroup', { label: '本地 / 自建（不用 Key）' }, ttsPresets.filter((p) => p.group === 'local').map((p) => h('option', { key: p.id, value: p.id }, p.name)))),
                 h('div', { className: 'dc-note', style: { marginTop: '6px' } }, (ttsPreset && ttsPreset.note) || ''),
                 h('div', { className: 'dc-note', style: { marginTop: '4px' } }, '选「不启用」、模型或地址没填：QQ 回复只发文字；合成失败（没额度 / 鉴权 / 网络 / 本地服务没开）也会自动退回文字。'),
-                !ttsLocal && !ttsOff ? h('div', null,
+                !ttsLocal && !ttsOff && ttsForm.provider !== 'deepseek' ? h('div', null,
                   h('label', { className: 'dc-label', htmlFor: 'dc-tts-key' }, 'API Key（只存本机，不回显）'),
                   h('div', { className: 'dc-row' },
                     h('input', { id: 'dc-tts-key', className: 'dc-input', type: 'password', value: ttsKey, placeholder: tts && tts.hasKey ? '已保存 ' + tts.keyHint + '（留空不改）' : 'sk-…', onChange: (e) => setTtsKey(e.target.value), autoComplete: 'off' }),
@@ -1982,7 +2178,7 @@ window.__ModuleLoader__.load({
                     h('label', { className: 'dc-label', htmlFor: 'dc-tts-qmodel' }, '模型'),
                     h('select', { id: 'dc-tts-qmodel', className: 'dc-select', value: ttsForm.qwenModel || '', onChange: (e) => editTts('qwenModel', e.target.value) },
                       (tts && Array.isArray(tts.qwen3Models) ? tts.qwen3Models : []).map((m) => h('option', { key: m.id, value: m.id }, m.name + ' · ' + m.size))))
-                    : ['gpt-sovits', 'cosyvoice', 'fish-speech', 'custom-http'].includes(ttsForm.provider) ? null : h('div', { style: { flex: '1 1 160px' } },
+                    : ['gpt-sovits', 'cosyvoice', 'fish-speech', 'custom-http', 'deepseek'].includes(ttsForm.provider) ? null : h('div', { style: { flex: '1 1 160px' } },
                       h('label', { className: 'dc-label', htmlFor: 'dc-tts-model' }, '模型'),
                       h('input', { id: 'dc-tts-model', className: 'dc-input', list: ttsForm.provider === 'qwen3-vllm' ? 'dc-qwen-models' : undefined, value: ttsForm.model || '', placeholder: ttsLocal ? '按服务的说明填（可留空）' : '留空 = 只发文字', onChange: (e) => editTts('model', e.target.value) })),
                   ttsForm.provider === 'gpt-sovits' ? null : h('div', { style: { flex: '1 1 160px' } },
@@ -1991,14 +2187,15 @@ window.__ModuleLoader__.load({
                       ? h('div', { className: 'dc-row' },
                         h(Badge, { tone: 'ok' }, '角色声音：' + ((((voiceList && voiceList.voices) || []).find((v) => 'clone:' + v.id === ttsForm.voice) || {}).name || '（已删除）')),
                         h(Btn, { icon: 'refresh', kind: 'ghost', onClick: () => editTts('voice', 'Vivian') }, '换回内置音色'))
-                      : h('input', { id: 'dc-tts-voice', className: 'dc-input', list: String(ttsForm.provider).startsWith('qwen3') ? 'dc-qwen-speakers' : undefined, value: ttsForm.voice || '', onChange: (e) => editTts('voice', e.target.value) }))),
+                      : h('input', { id: 'dc-tts-voice', className: 'dc-input', list: String(ttsForm.provider).startsWith('qwen3') ? 'dc-qwen-speakers' : (ttsForm.provider === 'deepseek' ? 'dc-deepseek-voices' : undefined), value: ttsForm.voice || '', placeholder: ttsForm.provider === 'deepseek' ? 'stella（女声）或 tide（男声）' : '', onChange: (e) => editTts('voice', e.target.value) }))),
                 h('datalist', { id: 'dc-qwen-speakers' }, (tts && Array.isArray(tts.qwen3Speakers) ? tts.qwen3Speakers : []).map((x) => h('option', { key: x, value: x }))),
+                h('datalist', { id: 'dc-deepseek-voices' }, ['stella', 'tide'].map((x) => h('option', { key: x, value: x }))),
                 h('datalist', { id: 'dc-qwen-models' }, (tts && Array.isArray(tts.qwen3Models) ? tts.qwen3Models : []).map((m) => h('option', { key: m.id, value: m.id }))),
-                !ttsLocal && !ttsOff ? h('div', { className: 'dc-note', style: { marginTop: '4px' } }, '声音栏只对 Qwen-TTS / OpenAI 有效；Sambert 的模型名就是音色，留空即可。') : null,
+                !ttsLocal && !ttsOff ? h('div', { className: 'dc-note', style: { marginTop: '4px' } }, ttsForm.provider === 'deepseek' ? 'DeepSeek 官方语音只有 stella（女声）和 tide（男声）；语种按文本自动识别，不用选。' : '声音栏只对 Qwen-TTS / OpenAI 有效；Sambert 的模型名就是音色，留空即可。') : null,
                 ENGLISH_SAMBERT.test(String(ttsForm.model || '').trim())
                   ? h('div', { className: 'dc-banner', style: { marginTop: '8px' } }, '「' + String(ttsForm.model).trim() + '」是英文音色，读中文几乎没声音（QQ 里会变成 1 秒的空语音）。中文请用 sambert-zhida-v1 这类中文音色；现在这种情况会自动改发文字。')
                   : null,
-                ttsOff ? null : h('div', null,
+                ttsOff || ttsForm.provider === 'deepseek' ? null : h('div', null,
                   h('label', { className: 'dc-label', htmlFor: 'dc-tts-lang' }, '语言'),
                   h('select', { id: 'dc-tts-lang', className: 'dc-select', value: ttsForm.language || 'Auto', onChange: (e) => editTts('language', e.target.value) },
                     ['Auto', 'Chinese', 'English', 'Japanese', 'Korean', 'Cantonese', 'French', 'German', 'Spanish', 'Italian', 'Portuguese', 'Russian'].map((x) => h('option', { key: x, value: x }, x)))),
@@ -2035,7 +2232,7 @@ window.__ModuleLoader__.load({
             ttsForm && (ttsForm.provider === 'qwen3-local' || ttsForm.provider === 'qwen3-vllm') ? h(VoiceCloneCard, { list: voiceList && voiceList.voices, current: voiceList && voiceList.current, busy, onCreate: createVoice, onUse: useVoice, onDelete: deleteVoice, provider: ttsForm.provider }) : null),
             h(Card, { title: '试听', sub: '先在网页里听，确认声音再往下接' },
               !ttsReady && tts ? h('div', { className: 'dc-banner' }, ttsLocal ? '试听和「发到 QQ」要先填好服务地址并「保存设置」；自带 Qwen3-TTS 要先在左边启动。' : '试听和「发到 QQ」要先选一个预设、填好 Key 和模型并保存。') : null,
-              h('textarea', { className: 'dc-textarea', style: { minHeight: '120px' }, value: voiceText, 'aria-label': '要朗读的文字', placeholder: '写一段要读的文字（Qwen-TTS 最多 600 字；Sambert 最多 1 万字；本地模型最多 2000 字）', onChange: (e) => setVoiceText(e.target.value) }),
+              h('textarea', { className: 'dc-textarea', style: { minHeight: '120px' }, value: voiceText, 'aria-label': '要朗读的文字', placeholder: '写一段要读的文字（Qwen-TTS 最多 600 字；Sambert / DeepSeek 最多 1 万字；本地模型最多 2000 字）', onChange: (e) => setVoiceText(e.target.value) }),
               h('div', { className: 'dc-note', style: { marginTop: '4px', textAlign: 'right' } }, String(voiceText.trim().length) + ' 字'),
               h('div', { className: 'dc-row', style: { marginTop: '6px' } },
                 playing
@@ -2045,6 +2242,7 @@ window.__ModuleLoader__.load({
                 h(Btn, { icon: 'refresh', disabled: voiceText === '', onClick: () => setVoiceText('') }, '清空')),
               voiceNote ? h('div', { className: 'dc-note', style: { marginTop: '8px' }, role: 'status' }, voiceNote) : null,
               h('div', { className: 'dc-note', style: { marginTop: '10px' } },
+                '· DeepSeek 官方语音：不用单独填 Key，直接共用 DSH 里那份 DeepSeek API Key（设置 → 模型）；音色 stella / tide，语种自动识别。', h('br'),
                 '· 阿里云百炼有两个预设：Qwen-TTS（qwen3-tts-flash / Cherry）和 Sambert（如 sambert-zhida-v1，模型名就是音色）；Key 在百炼控制台创建。', h('br'),
                 '· Sambert 需要先在百炼控制台把模型「开启」；工作空间报错时再填 Workspace ID。', h('br'),
                 '· 生成后返回音频地址，宿主下载再交给浏览器播放（地址 24 小时过期，不存进对话）。', h('br'),
@@ -2138,7 +2336,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
                 '局部人格来自 dsh-agent-md；B站 值班来自 dsh-bili-scroll；记忆来自 dsh-world；表情包来自 dsh-meme；视频分镜来自 dsh-video-storyboard（SAOS-3624）；QQ 网关来自 @tencent-connect/dsh-qqbot；本地语音用通义 Qwen3-TTS（qwen-tts）；QQ 语音编码用 silk-wasm。',
                 h('br'), '本插件只做聚合与界面，各引擎的许可与版权归各自作者所有；本插件以 MIT 发布。'),
-              h('div', { className: 'dc-row', style: { marginTop: '12px' } }, h(Badge, null, 'v0.2.0'), h(Badge, null, 'MIT'))),
+              h('div', { className: 'dc-row', style: { marginTop: '12px' } }, h(Badge, null, mem && mem.version ? 'v' + mem.version : 'v0.5.0'), h(Badge, null, 'MIT'))),
             h(Card, { title: '发布方式', sub: '装一次就好' },
               h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
                 '发布到 npm 后：', h('br'), h('code', null, 'dsh plugin --profile web add dsh-chat-comprehension'), h('br'),

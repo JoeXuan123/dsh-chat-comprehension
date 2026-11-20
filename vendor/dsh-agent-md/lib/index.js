@@ -42,12 +42,13 @@ import {
   statePath,
   writeTextFile,
 } from './persona.js'
-import { bindQqPeer, parsePeerKey, qqStatus, readBindings, readQqPeers, syncQqMemoryWithPeers, unbindQqPeer } from './qq.js'
+import { bindQqPeer, parsePeerKey, qqStatus, readBindings, readQqPeers, resetQqPeerSession, setQqModelOverride, syncQqMemoryWithPeers, unbindQqPeer } from './qq.js'
 import {
   composeChatPersona,
   listChats,
   readChatPersona,
   removeChatPersona,
+  peerKeyForSession,
   resolveChatPersonaForSession,
   saveChatPersona,
   syncChatRegistry,
@@ -440,8 +441,10 @@ export function apply(ctx) {
         if (!config.chatModelEnabled || config.enabled === false) return
         const sessionId = String(agent?.id || '')
         if (sessionId === '') return
-        // 会话专属模型优先；否则用「默认模型（全局）」——这样 QQ 的私聊/群也跟着全局走
-        const wanted = chatModelForSession(sessionId) || globalModel()
+        // 会话专属模型优先；普通会话不套用「QQ 默认模型」——
+        // 那个默认值只该影响接入 QQ 的对话（用户明确要求：网页里别的对话不要被换掉）。
+        const peerKey = peerKeyForSession(sessionId)
+        const wanted = chatModelForSession(sessionId) || (peerKey !== '' ? globalModel() : null)
         if (wanted === null) return
         const current = typeof agent.model?.current === 'function' ? agent.model.current() : undefined
         if (current !== undefined && current.provider === wanted.provider && current.model === wanted.model) return
@@ -786,8 +789,18 @@ export function apply(ctx) {
         }
         if (route === '/chats/workspace' && req.method === 'POST') {
           const body = await readBody(req)
-          const saved = saveChatWorkspace(String(body.peerKey || ''), String(body.cwd || ''))
-          return sendJson(res, 200, { ...saved, chats: listChats().map((c) => ({ ...c, cwd: chatWorkspaceOf(c.peerKey) })) })
+          const peerKey = String(body.peerKey || '')
+          const before = chatWorkspaceOf(peerKey)
+          const saved = saveChatWorkspace(peerKey, String(body.cwd || ''))
+          // 只写文件不够：已经存在的 QQ 会话还是会 resume 回旧目录。
+          // 让网关把会话 fork / 重建到新工作区，下一次消息就落在这里。
+          // 值没变就不折腾会话（避免同一个工作区被反复重建）。
+          const applied = saved.cwd === before ? { ok: true, unchanged: true } : await resetQqPeerSession(ctx, peerKey)
+          return sendJson(res, 200, {
+            ...saved,
+            applied,
+            chats: listChats().map((c) => ({ ...c, cwd: chatWorkspaceOf(c.peerKey) })),
+          })
         }
         if (route === '/chats/model' && req.method === 'POST') {
           const body = await readBody(req)
@@ -798,13 +811,18 @@ export function apply(ctx) {
           const known = await knownModel(ctx, provider, model)
           if (known === false) throw Object.assign(new Error(`DSH 里没有模型 ${provider}/${model}（provider 没启用或模型名不对）`), { status: 400 })
           const saved = saveChatModel(peerKey, { provider, model, reasoningEffort: body.reasoningEffort })
-          // 这个 QQ 聊天的对话要是正开着，立刻换上，不用等下次重开
+          // 1) 写进网关自己的 per-peer 覆盖：以后新建 / 恢复这个聊天都会先用这个模型
+          let routed = false
+          try { routed = setQqModelOverride(peerKey, saved.selection) } catch { routed = false }
+          // 2) 这个 QQ 聊天的对话要是正开着，立刻换上，不用等下次重开
           const applied = applyChatModelNow(ctx, peerKey, saved.selection)
-          return sendJson(res, 200, { ...saved, applied, models: listChatModels() })
+          return sendJson(res, 200, { ...saved, routed, applied, models: listChatModels() })
         }
         if (route === '/chats/model/delete' && req.method === 'POST') {
           const body = await readBody(req)
-          const removed = removeChatModel(String(body.peerKey || ''))
+          const peerKey = String(body.peerKey || '')
+          const removed = removeChatModel(peerKey)
+          try { setQqModelOverride(peerKey, null) } catch { /* 网关没装也不影响删除 */ }
           return sendJson(res, 200, { ...removed, models: listChatModels() })
         }
         if (route === '/qq' && req.method === 'GET') {

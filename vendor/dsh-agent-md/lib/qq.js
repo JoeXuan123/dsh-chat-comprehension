@@ -21,6 +21,7 @@
  * 以真实路径解析，裸包名会解析失败）。
  */
 
+import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -366,6 +367,59 @@ export function peerKeyFor(appId, scope, peerId) {
 }
 
 /**
+ * 把「这个 QQ 聊天用哪个模型」写进网关自己的 per-peer 覆盖表。
+ * 网关建会话/恢复会话时会读它，所以新建的群也能一开口就用对模型。
+ * @param {string} peerKey `qqbot:<appId>:<scope>:<peerId>`
+ * @param {{provider:string,model:string,reasoningEffort?:string}|null} route null 表示删掉覆盖
+ */
+export function setQqModelOverride(peerKey, route) {
+  const key = String(peerKey || '')
+  if (parsePeerKey(key) === null) return false
+  const prefs = readQqPrefs()
+  if (route && String(route.provider || '') !== '' && String(route.model || '') !== '') {
+    prefs.overrides[key] = {
+      provider: String(route.provider),
+      model: String(route.model),
+      ...(String(route.reasoningEffort || '') !== '' ? { reasoningEffort: String(route.reasoningEffort) } : {}),
+    }
+  } else {
+    delete prefs.overrides[key]
+  }
+  writeQqPrefs(prefs)
+  return true
+}
+
+/**
+ * 让人格 / 工作区改动立刻作用到这个 QQ 聊天：
+ *   1. 网关补丁 v6 有 companionQq.resetSession 时，让它 fork 到新目录（保留历史）；
+ *   2. 没有的话退回「换一个新的 sessionId + 重启网关」，下一条消息会按新工作区新建会话
+ *      （更早的对话仍然在 QQ 记忆里，不会被忘掉）。
+ * @returns {Promise<{ok:boolean, rebuilt?:boolean, error?:string}>}
+ */
+export async function resetQqPeerSession(ctx, peerKey) {
+  const key = String(peerKey || '')
+  if (parsePeerKey(key) === null) return { ok: false, error: '不是合法的 QQ 会话 key' }
+  try {
+    const qq = ctx && typeof ctx.get === 'function' ? ctx.get('companionQq') : null
+    if (qq && typeof qq.resetSession === 'function') {
+      const r = await qq.resetSession(key)
+      if (r && r.ok) return r
+    }
+  } catch { /* 老补丁没有这个方法 */ }
+  try {
+    const prefs = readQqPrefs()
+    prefs.sessionIds[key] = randomUUID()
+    writeQqPrefs(prefs)
+    const { entry } = findQqEntry(ctx)
+    await stopGatewayEntry(entry)
+    const reload = await startGatewayEntry(ctx, entry)
+    return { ok: true, rebuilt: false, reload }
+  } catch (error) {
+    return { ok: false, error: String((error && error.message) || error) }
+  }
+}
+
+/**
  * 列出网关已经记下的 QQ 账号（= prefs.sessionIds 的 key）。
  *
  * ⚠️ 网关只在「显式换过会话」时才把 key 落盘（`/new`、切模型、fork）；
@@ -374,10 +428,20 @@ export function peerKeyFor(appId, scope, peerId) {
 export function listQqPeers(prefs) {
   const table = (prefs || readQqPrefs()).sessionIds
   const peers = []
+  const seen = new Set()
   for (const [key, sessionId] of Object.entries(table)) {
     const info = parsePeerKey(key)
     if (info === null) continue
+    seen.add(info.key)
     peers.push({ ...info, sessionId: typeof sessionId === 'string' ? sessionId : '' })
+  }
+  // 网关卡（补丁 v5 写）里有、但 prefs 还没登记的聊天（比如第一次说话的群）也要列出来，
+  // 否则页面里根本看不到这个群，人格/工作区/模型都没地方设。
+  for (const [key, row] of Object.entries(readQqPeers())) {
+    const info = parsePeerKey(key)
+    if (info === null || seen.has(info.key)) continue
+    seen.add(info.key)
+    peers.push({ ...info, sessionId: row && typeof row.current === 'string' ? row.current : '' })
   }
   peers.sort((a, b) => (a.scope === b.scope ? a.peerId.localeCompare(b.peerId) : a.scope === 'c2c' ? -1 : 1))
   return peers

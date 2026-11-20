@@ -1512,18 +1512,34 @@ function reportMeta() {
     //    ⇒ overlay 里补一条 agent-default-model，**优先跟随用户当前选的模型**；拿不到就不写（保持原行为）✓
     try {
       const sel = ctx.get('agentDefaultModel')?.currentSelection?.() ?? null
+      // companion 的「默认模型（全局）」：只作用于 QQ 和 B站 值班，绝不改 DSH 网页对话的默认模型。
+      // （0.5.0 起不再通过改 agentDefaultModel 实现，所以在这里直接读那份文件。）
+      const companion = (() => {
+        try {
+          const home = String(process.env.DSH_HOME || '').trim() || join(homedir(), '.dsh')
+          const raw = readJson(join(home, 'agents', 'companion-model.json'), {}) || {}
+          const provider = String(raw.provider || '').trim()
+          const model = String(raw.model || '').trim()
+          return provider !== '' && model !== '' ? { provider, model, reasoningEffort: String(raw.reasoningEffort || '').trim() } : null
+        } catch { return null }
+      })()
       // ⭐ 2026-11-07（用户要求）：值班轮可以有自己独立的模型，和 QQ / 网页默认互不干扰。
       const cfgProvider = String(cfg.roundProvider || '').trim()
       const cfgModel = String(cfg.roundModel || '').trim()
-      const selProvider = cfgProvider !== '' ? cfgProvider : (sel?.provider ?? sel?.providerId)
-      const selModel = cfgModel !== '' ? cfgModel : (sel?.model ?? sel?.modelId)
+      // headless 值班 profile 里只保证有 deepseek-account 这条路由；companion 默认若是别的
+      // （比如 packyapi），headless 里没有 adapter，照搬会直接 NO_ADAPTER。所以只在可用时沿用。
+      const useCompanion = companion !== null && cfgProvider === '' && cfgModel === ''
+        && /^deepseek-account$/.test(String(companion.provider || ''))
+      const selProvider = cfgProvider !== '' ? cfgProvider : (useCompanion ? companion.provider : (sel?.provider ?? sel?.providerId))
+      const selModel = cfgModel !== '' ? cfgModel : (useCompanion ? companion.model : (sel?.model ?? sel?.modelId))
+      const selEffort = useCompanion ? companion.reasoningEffort : String(sel?.reasoningEffort ?? '')
       if (selProvider && selModel) {
         yml.push(
           '- id: agent-default-model',
           '  config:',
           '    provider: ' + String(selProvider),
           '    model: ' + String(selModel),
-          ...(sel.reasoningEffort ? ['    reasoningEffort: ' + String(sel.reasoningEffort)] : []),
+          ...(selEffort ? ['    reasoningEffort: ' + String(selEffort)] : []),
           '',
         )
       }

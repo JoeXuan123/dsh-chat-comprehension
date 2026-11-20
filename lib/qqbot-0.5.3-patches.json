@@ -70,6 +70,16 @@
           "group": "v4",
           "old": "    const latestReplyTarget = () => {\n        let best = null;",
           "new": "    // companion-patch:v4 target —— 调用方带了 sessionId 就发回那个会话；没有才退回「最近活跃」\n    const replyTargetFor = (opts) => {\n        const sid = opts && typeof opts === 'object' && opts.sessionId ? String(opts.sessionId) : '';\n        if (sid) {\n            const record = manager.findBySessionId(sid);\n            if (record && record.replyTarget) return record.replyTarget;\n        }\n        return latestReplyTarget();\n    };\n    const latestReplyTarget = () => {\n        let best = null;"
+        },
+        {
+          "group": "v6",
+          "old": "    if (typeof ctx.provide === 'function') {",
+          "new": "    // companion-patch:v6 default-model —— 只给 QQ 会话读的「默认模型」，不影响 DSH 全局默认\n    const companionDefaultRoute = () => {\n        try {\n            if (typeof process.getBuiltinModule !== 'function') return null;\n            const fs = process.getBuiltinModule('node:fs');\n            const os = process.getBuiltinModule('node:os');\n            const path = process.getBuiltinModule('node:path');\n            const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');\n            const raw = JSON.parse(fs.readFileSync(path.join(home, 'agents', 'companion-model.json'), 'utf8'));\n            const provider = String((raw && raw.provider) || '').trim();\n            const model = String((raw && raw.model) || '').trim();\n            if (!provider || !model) return null;\n            const reasoningEffort = String((raw && raw.reasoningEffort) || '').trim();\n            return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) };\n        } catch { return null; }\n    };\n    if (typeof ctx.provide === 'function') {"
+        },
+        {
+          "group": "v6",
+          "old": "                async sendVoice(path, opts) {\n                    try {\n                        if (!botReady) return { ok: false, error: 'QQ 通道未就绪' };\n                        const target = replyTargetFor(opts);\n                        if (!target) return { ok: false, error: '还没有 QQ 聊天目标（先在 QQ 里给机器人发一条消息）' };\n                        await bot.sendVoice(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) });\n                        return { ok: true };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: sendVoice 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n",
+          "new": "                async sendVoice(path, opts) {\n                    try {\n                        if (!botReady) return { ok: false, error: 'QQ 通道未就绪' };\n                        const target = replyTargetFor(opts);\n                        if (!target) return { ok: false, error: '还没有 QQ 聊天目标（先在 QQ 里给机器人发一条消息）' };\n                        await bot.sendVoice(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) });\n                        return { ok: true };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: sendVoice 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n\n                // companion-patch:v6 sessions —— 人格 / 工作区改动立刻生效：有活会话就 fork 到新目录（保留历史），\n                // 没有活会话就换一个新 sessionId，下一条消息按新配置重建。\n                async resetSession(peerKey) {\n                    try {\n                        const parts = String(peerKey || '').split(':');\n                        if (parts.length < 4 || parts[0] !== 'qqbot') return { ok: false, error: '不是 QQ 会话 key' };\n                        const key = String(peerKey);\n                        const scope = parts[2];\n                        const peerId = parts.slice(3).join(':');\n                        const record = typeof manager.getSessionRecord === 'function' ? manager.getSessionRecord(scope, peerId) : undefined;\n                        if (record) {\n                            await manager.rebuildSession(record, {});\n                            return { ok: true, rebuilt: true, sessionId: record.sessionId };\n                        }\n                        const fresh = String(manager.deriveSessionId(key + ':reset:' + Date.now()));\n                        manager.modelResolver.setSessionId(key, fresh);\n                        return { ok: true, rebuilt: false, sessionId: fresh };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: resetSession 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n                // companion-patch:v6 default-model —— 默认模型改完，正开着的 QQ 会话也立刻切（有单独指定模型的不动）\n                async applyDefaultModel() {\n                    try {\n                        const route = companionDefaultRoute();\n                        if (!route) return { ok: false, error: '还没有设置 QQ 默认模型' };\n                        let changed = 0;\n                        for (const record of manager.sessions.values()) {\n                            if (!record || !record.agent || !record.agent.model || typeof record.agent.model.select !== 'function') continue;\n                            if (typeof manager.modelResolver.hasOverride === 'function' && manager.modelResolver.hasOverride(record.sessionKey)) continue;\n                            record.agent.model.select(route);\n                            changed += 1;\n                        }\n                        return { ok: true, changed };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: applyDefaultModel 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n"
         }
       ]
     },
@@ -137,6 +147,26 @@
           "new": "        this.modelResolver.setSessionId(key, childId);\n        companionRecordPeer(key, childId, record.sessionId); // companion-patch:v4 peers"
         }
       ]
+    },
+    {
+      "file": "model/model-resolver.js",
+      "steps": [
+        {
+          "group": "v6",
+          "old": "export class ModelResolver {",
+          "new": "/** dsh-chat-comprehension：QQ 默认模型（只给 QQ 网关建的会话用，不碰 DSH 全局默认） */\nfunction companionDefaultModel() {\n    try {\n        if (typeof process.getBuiltinModule !== 'function') return null;\n        const fs = process.getBuiltinModule('node:fs');\n        const os = process.getBuiltinModule('node:os');\n        const path = process.getBuiltinModule('node:path');\n        const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');\n        const raw = JSON.parse(fs.readFileSync(path.join(home, 'agents', 'companion-model.json'), 'utf8'));\n        const provider = String((raw && raw.provider) || '').trim();\n        const model = String((raw && raw.model) || '').trim();\n        if (!provider || !model) return null;\n        const reasoningEffort = String((raw && raw.reasoningEffort) || '').trim();\n        return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) };\n    } catch { return null; }\n}\nexport class ModelResolver {"
+        },
+        {
+          "group": "v6",
+          "old": "    getEffectiveRoute(sessionKey) {\n        return this.prefs.getOverride(sessionKey) ?? this.resolveDefault();\n    }",
+          "new": "    getEffectiveRoute(sessionKey) {\n        const override = this.prefs.getOverride(sessionKey);\n        if (override) return override;\n        if (this.config.provider && this.config.model) return { provider: this.config.provider, model: this.config.model };\n        // companion-patch:v6 default-model —— 只作用于 QQ 会话的「默认模型（全局）」，不改 DSH 全局默认\n        const companion = companionDefaultModel();\n        if (companion) return companion;\n        return this.resolveDefault();\n    }"
+        },
+        {
+          "group": "v6",
+          "old": "        if (this.config.provider && this.config.model) {\n            return { provider: this.config.provider, model: this.config.model };\n        }\n        return this.resolveDefault();\n    }",
+          "new": "        if (this.config.provider && this.config.model) {\n            return { provider: this.config.provider, model: this.config.model };\n        }\n        // companion-patch:v6 default-model —— 恢复已有 QQ 会话时也用这个默认模型\n        const companion = companionDefaultModel();\n        if (companion) return companion;\n        return this.resolveDefault();\n    }"
+        }
+      ]
     }
   ],
   "versions": [
@@ -144,5 +174,5 @@
     "0.5.4",
     "0.5.5"
   ],
-  "level": 5
+  "level": 6
 }
