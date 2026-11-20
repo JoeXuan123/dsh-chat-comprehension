@@ -524,7 +524,7 @@ window.__ModuleLoader__.load({
       const providerModels = (modelsInfo && modelsInfo.models) ? modelsInfo.models : {}
       const options = pick.provider ? (providerModels[pick.provider] || []) : []
       return h(Card, {
-        title: '默认模型（全局）',
+        title: 'QQ 默认模型',
         sub: '只影响接入 QQ 的对话和 B站 值班；网页里其他对话的默认模型不会变。下面某个 QQ 会话单独指定时以那个为准',
       },
         h('div', { className: 'dc-row' },
