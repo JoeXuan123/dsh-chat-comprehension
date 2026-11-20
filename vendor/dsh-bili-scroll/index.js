@@ -77,7 +77,7 @@ export const Config = !z ? undefined : z.object({
   /** 关注关键词（空了用章程里默认那几组） */
   keywords: z.array(z.string()).default([]).extra('volatile', true),
   /** Python：指向 venv 里的那个最好 */
-  pythonPath: z.string().default('python').extra('volatile', true),
+  pythonPath: z.string().default(process.platform === 'win32' ? 'python' : 'python3').extra('volatile', true),
   /** dsh 的 bin.js（不填就试自动探测，再退化成 shell 里的 dsh） */
   dshBin: z.string().default('').extra('volatile', true),
   /** headless 那一轮用哪个 profile */
@@ -106,7 +106,7 @@ export const Config = !z ? undefined : z.object({
   /** 值班轮用的 model（留空 = 跟当前默认模型） */
   roundModel: z.string().default('').extra('volatile', true),
   /** 「人格」页对应的项目目录 */
-  personaCwd: z.string().default('/home/aaa/文档/ds HARNESS').extra('volatile', true),
+  personaCwd: z.string().default('').extra('volatile', true),
   /** 「别像 AI」那段文字（使用者自己写；留空就不加） */
   extraPrompt: z.string().default('').extra('volatile', true),
   /** 带上 QQ 对话的记忆摘要（<DSH_HOME>/agents/qq-memory.md） */
@@ -270,8 +270,8 @@ function reportMeta() {
     personaPrompt: '',
     perDay: 5, peakValley: false, noon: true, night: true, autoComment: false, transcribe: false, asrModel: 'small',
     dmMode: 'only', dmUid: 0,
-    keywords: [], roundProvider: '', roundModel: '', commentPerRound: 1, mentionName: '', pythonPath: 'python', dshBin: '', headlessProfile: 'headless', overlayMcp: true, workspace: '', reportLevel: 'full', replyToComments: false, replyPerRound: 1, favFolderId: 0,
-    customTimes: '', timeSync: true, focusFollowings: true, focusLimit: 12, focusTopicsEnabled: false, focusTopics: '', personaFromPage: true, personaCwd: '/home/aaa/文档/ds HARNESS', extraPrompt: '', memoryExcerpt: true,
+    keywords: [], roundProvider: '', roundModel: '', commentPerRound: 1, mentionName: '', pythonPath: process.platform === 'win32' ? 'python' : 'python3', dshBin: '', headlessProfile: 'headless', overlayMcp: true, workspace: '', reportLevel: 'full', replyToComments: false, replyPerRound: 1, favFolderId: 0,
+    customTimes: '', timeSync: true, focusFollowings: true, focusLimit: 12, focusTopicsEnabled: false, focusTopics: '', personaFromPage: true, personaCwd: '', extraPrompt: '', memoryExcerpt: true,
   }
   const normalize = (src, base) => {
     const out = { ...base }
@@ -473,7 +473,7 @@ function reportMeta() {
    */
   const personaPageText = () => {
     try {
-      const file = join(dshHomeDir(), 'agents', 'projects', `${slugForCwd(cfg.personaCwd)}.md`)
+      const file = join(dshHomeDir(), 'agents', 'projects', `${slugForCwd(cfg.personaCwd || cfg.workspace)}.md`)
       let text = readFileSync(file, 'utf8')
       text = text.replace(/<!--[\s\S]*?-->/g, '').trim()
       const parts = text.split(/(?=【[^】]+】)/)
@@ -649,7 +649,7 @@ function reportMeta() {
     if (!existsSync(script)) throw new Error(`家里没有 mcp_server.py（应有 ${script}）—— 装上插件后重启一次 dsh 会自动铺好`)
     mcpKey = mcpKeyNow()
     mcp = new McpClient({
-      command: cfg.pythonPath || 'python',
+      command: cfg.pythonPath || (process.platform === 'win32' ? 'python' : 'python3'),
       args: [script],
       cwd: stateDir,                     // 凭证落在家里 ✓
       // ⭐ 这个内置的 Python MCP 会往 stdout 打中文（ensure_ascii=False）；
