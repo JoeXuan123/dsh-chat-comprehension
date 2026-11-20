@@ -2269,7 +2269,7 @@ window.__ModuleLoader__.load({
                 h(Btn, { icon: 'spark', onClick: () => setMemePrompt(buildMemePrompt({ tags: memeView ? memeView.tags : [], paths: memeBatch ? memeBatch.paths : [] })) }, '按当前图库重新生成'),
                 memePrompt ? h(Btn, { icon: 'refresh', onClick: () => setMemePrompt('') }, '恢复默认') : null),
               h('div', { className: 'dc-note', style: { marginTop: '8px' } },
-                '少量几张直接发给 AI 也行；一次导入很多张时，建议先打开 DSH 的多智能体协作（Agent Teams），让它分头处理。'))) : null,
+                '少量几张直接发给 AI 也行；一次导入很多张时，建议先打开 DSH 的多智能体协作（Agent Teams），让它分头处理。不想交给 AI 的话，也可以在上面逐张点「编辑」自己写分类和描述。'))) : null,
 
           tab === 'voice' ? h('div', { className: 'dc-split' },
             h('div', { className: 'dc-list', style: { gap: '16px' } },
