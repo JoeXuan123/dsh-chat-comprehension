@@ -367,6 +367,30 @@ window.__ModuleLoader__.load({
       return parts.length <= 2 ? p : '…/' + parts.slice(-2).join('/')
     }
 
+    /** 生成给 AI 的分类 / 描述提示词；批量导入时把图片路径也写进去（用户可以自己改）。 */
+    function buildMemePrompt({ paths = [], tags = [] } = {}) {
+      const list = Array.isArray(paths) ? paths.filter((x) => typeof x === 'string' && x !== '') : []
+      const tagList = Array.isArray(tags) && tags.length ? tags.join('、') : '（目前还没有分类）'
+      const shown = list.slice(0, 60)
+      const lines = [
+        '请帮我整理表情包图库。用 meme_list 查看图库，用 meme_update 给每张图补上分类 tag、描述 caption 和关键词 keywords；不要删除图片、不要改文件名。',
+        '',
+        '规则：',
+        '1. 分类优先用图库里已有的：' + tagList + '；都不合适再用一个小写英文/拼音新分类（只能字母、数字、-、_，不要中文和空格）。',
+        '2. 描述 caption 写一句很短的中文，具体说画面和情绪（例：得意闭眼握拳，好耶），方便模型判断什么时候发这张图；不要写文件名或路径。',
+        '3. 关键词 keywords 用空格分隔 3–6 个中文词（画面元素、情绪、用法），方便以后搜。',
+        '4. 用 meme_update 逐张改，一张改完再下一张；path 用 meme_list 返回的原样。',
+        '5. 看不清或不确定的图片跳过，最后说明跳过了哪几张。',
+        '',
+        list.length
+          ? '请处理下面这些新导入的图片（' + list.length + ' 张' + (list.length > shown.length ? '，先做前 ' + shown.length + ' 张' : '') + '）：\n' + shown.map((x) => '- ' + x).join('\n') + (list.length > shown.length ? '\n…（其余 ' + (list.length - shown.length) + ' 张按 meme_list 顺序继续）' : '')
+          : '请先用 meme_list 找出「描述还是文件名」或明显缺描述的图片，按上面的规则补好。',
+        '',
+        '处理完告诉我一共改了几张、用了哪些分类。',
+      ]
+      return lines.join('\n')
+    }
+
     // 百炼 Sambert 里的英文音色：拿来读中文只会回一个空 WAV
     const ENGLISH_SAMBERT = /^sambert-(betty|beth|cally|cindy|eva|donna|brian)-v\d/i
 
@@ -757,6 +781,10 @@ window.__ModuleLoader__.load({
       const [memeQs, setMemeQs] = useState({ packId: '', tag: '', q: '' })
       const [memeEdit, setMemeEdit] = useState(null)
       const [memeUpload, setMemeUpload] = useState({ fileName: '', dataBase64: '', tag: '', caption: '', keywords: '' })
+      const [memeFolders, setMemeFolders] = useState(null)
+      const [memeFolderOpened, setMemeFolderOpened] = useState(false)
+      const [memeBatch, setMemeBatch] = useState(null)
+      const [memePrompt, setMemePrompt] = useState('')
       const [doctor, setDoctor] = useState(null)
       const sessionsSnap = useServiceList('sessions')
       const workspacesSnap = useServiceList('workspaces')
@@ -972,8 +1000,16 @@ window.__ModuleLoader__.load({
           const url = '/dsh-memes-api' + (qs.toString() ? '?' + qs.toString() : '')
           const d = await get(url)
           if (alive.current && d && d.ok) setMemeView(d)
-        } catch (error) { say('读图库失败：' + errText(error), 'err') }
+          return d && d.ok ? d : null
+        } catch (error) { say('读图库失败：' + errText(error), 'err'); return null }
       }, [say])
+
+      const loadMemeFolders = useCallback(async () => {
+        try {
+          const d = await get(CC + '/meme/folders')
+          if (alive.current && d) setMemeFolders(d)
+        } catch { /* 老宿主没有这个接口就只显示路径提示 */ }
+      }, [])
 
       const checkDoctor = useCallback(() => runBusy('doctor-check', async () => {
         try {
@@ -1096,12 +1132,12 @@ window.__ModuleLoader__.load({
         if (tab === 'voice') { loadTts(); loadLocalTts(); loadVoices() }
         if (tab === 'bili' || tab === 'home') loadVideo()
         if (tab === 'chat') loadChats()
-        if (tab === 'meme') { loadMeme(); loadMemeView({}) }
+        if (tab === 'meme') { loadMeme(); loadMemeView({}); loadMemeFolders() }
         if (tab === 'doctor') { checkDoctor(); loadVideo(); loadSetup(); loadModels() }
         if (tab === 'bili' || tab === 'chat') { loadModels() }
         if (tab === 'chat') loadModelCaps()
         if (tab === 'chat') loadGlobalModel()
-      }, [tab, loadTts, loadLocalTts, loadVoices, loadVideo, loadMeme, loadMemeView, loadChats, checkDoctor, loadSetup, loadModels, loadModelCaps, loadGlobalModel])
+      }, [tab, loadTts, loadLocalTts, loadVoices, loadVideo, loadMeme, loadMemeView, loadMemeFolders, loadChats, checkDoctor, loadSetup, loadModels, loadModelCaps, loadGlobalModel])
 
       // 一键安装在跑：每 2 秒拉一次进度（只在「环境」页开着时）。
       const setupRunning = Boolean(setupState && setupState.running)
@@ -1515,6 +1551,66 @@ window.__ModuleLoader__.load({
         return pending && typeof pending.then === 'function' ? pending.then(done) : pending
       }, [memeEdit, memeManage, memeQs])
 
+      /** 打开图库文件夹（批量导入用）；打开失败也把路径带回来。 */
+      const openMemeFolder = useCallback((which) => runBusy('meme-folder', async () => {
+        try {
+          if (which === 'user') {
+            // 先把「我的收藏」准备好并设为当前图库，否则拷进去的图扫的不是它
+            const hasUserPack = Boolean(meme && Array.isArray(meme.packs) && meme.packs.some((p) => p.id === 'dsh-meme-user'))
+            if (!hasUserPack) {
+              try {
+                const created = await post('/dsh-memes-api', { op: 'createMemePack', id: 'dsh-meme-user', name: '我的收藏' })
+                if (created && created.ok) setMeme(created)
+              } catch { /* 已经存在也没关系 */ }
+            }
+            try {
+              const switched = await post('/dsh-memes-api', { op: 'setPack', packId: 'dsh-meme-user' })
+              if (switched && switched.ok) {
+                setMeme(switched)
+                setMemeQs((q) => ({ ...q, packId: '', tag: '', q: '' }))
+                await loadMemeView({})
+              }
+            } catch { /* 老版本 dsh-meme 没有这个图库就只开文件夹 */ }
+          }
+          const r = await post(CC + '/meme/open-folder', { which })
+          if (r && r.path) setMemeFolders(r)
+          if (r && r.ok) {
+            setMemeFolderOpened(true)
+            say('已打开文件夹：' + r.path, 'ok')
+          } else {
+            say('没打开文件管理器（' + String((r && r.error) || '未知') + '）。路径：' + String((r && r.path) || '') + '，可以点「复制路径」自己打开', 'err')
+          }
+        } catch (error) { say('打开文件夹失败：' + errText(error), 'err') }
+      }), [runBusy, say, meme, loadMemeView])
+
+      /** 扫描图库目录：发现一次导入很多张时，自动生成让 AI 分类/写描述的提示词。 */
+      const scanMemeGallery = useCallback(() => runBusy('meme-scan', async () => {
+        const activeId = (meme && meme.packId) || ''
+        const before = new Set(((memeView && memeView.memes) || []).map((m) => m.path))
+        try {
+          const r = await post('/dsh-memes-api', { op: 'scanPack', packId: activeId })
+          if (!r || !r.ok) {
+            say('扫描失败：' + String((r && (r.error || r.message)) || '未知'), 'err')
+            return
+          }
+          await loadMeme()
+          const d = await loadMemeView({})
+          const after = ((d && d.memes) || [])
+          const addedPaths = after.map((m) => m.path).filter((path) => !before.has(path))
+          const count = Number(r.added) || addedPaths.length
+          if (count <= 0) {
+            say(r.message || '没有发现新图片（目录里的图都已入索引）', 'ok')
+            return
+          }
+          say('扫描完成：新增 ' + count + ' 张' + (r.pruned ? '，清理 ' + r.pruned + ' 条失效记录' : ''), 'ok')
+          const tags = (d && d.tags) || (memeView && memeView.tags) || []
+          setMemePrompt(buildMemePrompt({ paths: addedPaths, tags }))
+          const batch = count >= 5 || (memeFolderOpened && count >= 2)
+          if (batch) setMemeBatch({ count, paths: addedPaths, at: Date.now() })
+          setMemeFolderOpened(false)
+        } catch (error) { say('扫描失败：' + errText(error), 'err') }
+      }), [meme, memeView, memeFolderOpened, loadMeme, loadMemeView, say])
+
       const pickTtsProvider = useCallback((id) => {
         const preset = (tts && Array.isArray(tts.presets) ? tts.presets : []).find((x) => x.id === id)
         setTtsForm((form) => ({
@@ -1639,6 +1735,8 @@ window.__ModuleLoader__.load({
       const ttsPresets = tts && Array.isArray(tts.presets) ? tts.presets : []
       const memSessions = memInfo && Array.isArray(memInfo.sessions) ? memInfo.sessions.length : 0
       const memPeers = memInfo && Array.isArray(memInfo.peers) ? memInfo.peers : []
+      const memePromptDefault = buildMemePrompt({ tags: memeView ? memeView.tags : [], paths: memeBatch ? memeBatch.paths : [] })
+      const memePromptShown = memePrompt || memePromptDefault
       const qqServiceOk = Boolean(mem && mem.qqService && mem.qqService.available)
       const engineMountState = (id) => (mem && Array.isArray(mem.engines) ? mem.engines.find((e) => e && e.id === id) : null)
       const engineRow = (id, label, loaded, loadedDetail, command) => {
@@ -2033,7 +2131,9 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dc-row', style: { marginTop: '8px' } },
                 h(Btn, { icon: 'refresh', onClick: () => load() }, '刷新'))))) : null,
 
-          tab === 'meme' ? h('div', { className: 'dc-split' },
+          tab === 'meme' ? h('div', null,
+            h('div', { className: 'dc-split' },
+            h('div', { className: 'dc-list', style: { gap: '16px' } },
             h(Card, { title: '表情包（dsh-meme）', sub: meme ? '已装 v' + (meme.pluginVersion || '?') : (memeStatus === 'missing' ? '还没装上' : memeStatus === 'error' ? '读取失败' : '读取中…') },
               meme ? h('div', null,
                 meme.promptEnabled === false ? h('div', { className: 'dc-banner' }, 'AI 斗图已关闭：模型不会主动发图；图库和手动发送工具还在') : null,
@@ -2119,8 +2219,18 @@ window.__ModuleLoader__.load({
                     }))
                       : h('div', { className: 'dc-empty', style: { marginTop: '10px' } }, '这个图库里还没有表情包：下面上传，或点「扫描图库目录」把手动拷进去的图片收进来。'),
                     h('div', { className: 'dc-row', style: { marginTop: '10px', flexWrap: 'wrap' } },
-                      h(Btn, { icon: 'refresh', disabled: Boolean(memeBusy), onClick: () => memeManage('scanPack', { packId: activeId }, {}) }, '扫描图库目录'),
+                      h(Btn, { icon: 'refresh', disabled: Boolean(memeBusy) || !isActiveView, onClick: scanMemeGallery }, '扫描当前图库目录'),
                       h(Btn, { icon: 'refresh', disabled: Boolean(memeBusy), onClick: () => loadMemeView(memeQs) }, '刷新列表')),
+                    h('div', { className: 'dc-meme-upload' },
+                      h('div', { className: 'dc-label', style: { marginTop: 0 } }, '批量导入：直接打开文件夹拷图片'),
+                      h('div', { className: 'dc-row', style: { flexWrap: 'wrap' } },
+                        h(Btn, { icon: 'folder', disabled: Boolean(memeBusy), onClick: () => openMemeFolder('user') }, '打开「我的收藏」文件夹'),
+                        h(Btn, { icon: 'folder', disabled: Boolean(memeBusy), onClick: () => openMemeFolder('packs') }, '打开图库根目录'),
+                        h(Btn, { icon: 'copy', disabled: !memeFolders, onClick: () => copy((memeFolders && memeFolders.userPack) || '', '文件夹路径') }, '复制路径')),
+                      h('div', { className: 'dc-note', style: { marginTop: '6px' } },
+                        '把图片拷进去后回到这里点「扫描当前图库目录」。拷到哪个图库，就先在左边把那个图库设为当前。自己拷进去的图默认只有文件名，需要补分类和描述 —— 这一步可以交给 AI（下方有现成提示词，可改）。'),
+                      memeFolders ? h('div', { className: 'dc-note', style: { marginTop: '4px', wordBreak: 'break-all' } },
+                        '我的收藏：' + memeFolders.userPack + (memeFolders.userPackExists ? '' : '（还没建，点「打开」会自动建）')) : null),
                     isActiveView ? h('div', { className: 'dc-meme-upload' },
                       h('div', { className: 'dc-label', style: { marginTop: 0 } }, '添加表情包（自动存进「我的收藏」，升级不丢）'),
                       h('input', { type: 'file', className: 'dc-input', accept: 'image/png,image/jpeg,image/gif,image/webp', onChange: (e) => { pickMemeFile(e.target.files && e.target.files[0]); e.target.value = '' } }),
@@ -2132,7 +2242,7 @@ window.__ModuleLoader__.load({
                         h(Btn, { icon: 'save', kind: 'primary', disabled: Boolean(memeBusy) || !memeUpload.dataBase64 || !memeUpload.tag, onClick: uploadMeme }, memeUpload.dataBase64 ? '上传这张' : '先选一张图'),
                         h('span', { className: 'dc-note' }, memeUpload.fileName || '支持 png / jpg / gif / webp，最大 8MB')),
                       h('div', { className: 'dc-note', style: { marginTop: '6px' } }, '「大肥鱼」这类内置图库会随插件升级重置：要长期收藏请用「我的收藏」；动图 GIF 会保留动画。')) : null)
-                })()),
+                })())),
             h(Card, { title: '怎么用', sub: '装好之后' },
               h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
                 '· 聊天里模型会按气氛主动配图（send_meme 工具，不是聊天输入框里的按钮）；', h('br'),
@@ -2140,7 +2250,26 @@ window.__ModuleLoader__.load({
                 '· 图库管理（添加 / 改描述 / 删除 / 扫描目录）就在上面；导入导出 / 图库市场在 /memes-panel；', h('br'),
                 '· QQ 发图需要 companionQq 通道（这里显示「已接」就说明服务在了）；', h('br'),
                 '· 刚热装表情包后，重启一次 DSH，send_meme 才会切到 QQ 原生图片；', h('br'),
-                '· 重载后先在 QQ 里发一句话，机器人有「最近聊天目标」才能发图。'))) : null,
+                '· 重载后先在 QQ 里发一句话，机器人有「最近聊天目标」才能发图。'))),
+            h(Card, { title: '让 AI 分类 / 写描述', sub: '导入新图后：复制提示词发给 AI（建议先打开「多智能体协作 / Agent Teams」）' },
+              memeBatch ? h('div', { className: 'dc-banner', style: { marginBottom: '10px' } },
+                '检测到刚导入了 ' + memeBatch.count + ' 张：' + (memeBatch.paths && memeBatch.paths.length ? '下面已经把图片路径写进提示词了。' : '') + '打开「多智能体协作 / Agent Teams」后再发给 AI，分类和写描述会快很多。') : null,
+              h('div', { className: 'dc-note', style: { lineHeight: '1.8' } },
+                'AI 会用 meme_list 看图库、meme_update 改分类 / 描述 / 关键词。提示词可以直接改；改完点「复制提示词」，到聊天里发给 AI 就行，不用再补充说明。'),
+              h('textarea', {
+                className: 'dc-textarea',
+                style: { minHeight: '170px', marginTop: '10px', fontFamily: 'var(--cy-mono)' },
+                value: memePromptShown,
+                spellCheck: false,
+                'aria-label': 'AI 分类描述提示词',
+                onChange: (e) => setMemePrompt(e.target.value),
+              }),
+              h('div', { className: 'dc-row', style: { marginTop: '8px', flexWrap: 'wrap' } },
+                h(Btn, { icon: 'copy', onClick: () => copy(memePromptShown, '提示词') }, '复制提示词'),
+                h(Btn, { icon: 'spark', onClick: () => setMemePrompt(buildMemePrompt({ tags: memeView ? memeView.tags : [], paths: memeBatch ? memeBatch.paths : [] })) }, '按当前图库重新生成'),
+                memePrompt ? h(Btn, { icon: 'refresh', onClick: () => setMemePrompt('') }, '恢复默认') : null),
+              h('div', { className: 'dc-note', style: { marginTop: '8px' } },
+                '少量几张直接发给 AI 也行；一次导入很多张时，建议先打开 DSH 的多智能体协作（Agent Teams），让它分头处理。'))) : null,
 
           tab === 'voice' ? h('div', { className: 'dc-split' },
             h('div', { className: 'dc-list', style: { gap: '16px' } },
