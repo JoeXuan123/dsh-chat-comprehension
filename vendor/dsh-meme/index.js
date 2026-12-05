@@ -603,7 +603,9 @@ export function apply(ctx, config) {
       text = custom ? custom + '\n\n' + imCompanionRules(channel) : imCompanionPrompt(channel)
     }
     if (sendMode === 'image') text = text + '\n\n' + IMAGE_MODE_RULE
-    assembled.sections.push({ name: 'dsh-expression:companion', text })
+    // 显式给 order：新版 DSH 的段准入会把没有有限 order 的 waterfall 段判成不可 JSON 序列化，
+    // 整轮对话直接失败；上游 dsh-meme 0.1.85 同样用 10200（排在宿主内置末段 10100 之后）。
+    assembled.sections.push({ name: 'dsh-expression:companion', order: 10200, text })
     return assembled
   })
 

@@ -9,7 +9,7 @@
 
 import { boardOptions } from '../storyboard/board.js';
 import { lookupCell } from '../storyboard/cells.js';
-import { resolveInput } from '../storyboard/fetch.js';
+import { resolveInput } from '../storyboard/source.js';
 import { isHttpUrl } from '../storyboard/url.js';
 import { resolveDirectUrl } from '../storyboard/direct-url.js';
 import { runStoryboard } from '../storyboard/pipeline.js';

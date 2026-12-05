@@ -33,6 +33,7 @@ import {
   listTemplates,
   listWorkspaces,
   normalizePathKey,
+  isInsideAgentsRoot,
   normalizeText,
   projectsDir,
   readTextFile,
@@ -86,6 +87,31 @@ const DEFAULT_CONFIG = {
 
 /** 内存态配置（启动时从 statePath() 读回）。 */
 let config = { ...DEFAULT_CONFIG }
+
+/** 合法人格文件名：只允许 .md 结尾的安全字符名，挡掉 .bat / authorized_keys 等。 */
+const LEGAL_LOCAL_NAME = /^[A-Za-z0-9._-]{1,64}\.md$/
+
+export function sanitizeLocalNames(list) {
+  if (!Array.isArray(list)) return null
+  const names = list.filter((n) => typeof n === 'string' && LEGAL_LOCAL_NAME.test(n.trim())).map((n) => n.trim())
+  return names.length > 0 ? names.slice(0, 5) : null
+}
+
+/** 同源闸：挡住浏览器跨源发起的 text/plain 简单请求；无 Origin 的本机客户端放行。 */
+export function sameOrigin(req) {
+  const headers = req.headers ?? {}
+  const site = headers['sec-fetch-site']
+  if (site === 'cross-site' || site === 'same-site') return false
+  const origin = headers.origin
+  if (origin === undefined || origin === '') return true
+  try { return new URL(origin).host === headers.host } catch { return false }
+}
+
+/** POST 写接口只接受 application/json，挡掉不触发预检的跨源简单请求。 */
+export function isJsonRequest(req) {
+  return String(req.headers?.['content-type'] || '').toLowerCase().startsWith('application/json')
+}
+
 
 /**
  * 浏览器半侧的握手回执。
@@ -143,10 +169,8 @@ function loadConfig() {
     if (typeof parsed.chatPersonaEnabled === 'boolean') config.chatPersonaEnabled = parsed.chatPersonaEnabled
     if (typeof parsed.chatModelEnabled === 'boolean') config.chatModelEnabled = parsed.chatModelEnabled
     if (typeof parsed.showInSettings === 'boolean') config.showInSettings = parsed.showInSettings
-    if (Array.isArray(parsed.localNames)) {
-      const names = parsed.localNames.filter((n) => typeof n === 'string' && n.trim() !== '' && !n.includes('/') && !n.includes('\\') && !n.includes('..'))
-      if (names.length > 0) config.localNames = names.slice(0, 5)
-    }
+    const names = sanitizeLocalNames(parsed.localNames)
+    if (names !== null) config.localNames = names
   } catch {
     // 损坏 → 保持默认
   }
@@ -468,6 +492,8 @@ export function apply(ctx) {
     kind: 'prefix',
     path: API_PREFIX,
     handler: async (req, res) => {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: '跨源请求已拒绝' })
+      if (req.method === 'POST' && !isJsonRequest(req)) return sendJson(res, 415, { error: '只接受 application/json 请求体' })
       const route = (req.url ?? '').split('?')[0].slice(API_PREFIX.length) || '/'
       try {
         if (route === '/state' && req.method === 'GET') {
@@ -544,6 +570,9 @@ export function apply(ctx) {
 
           /** 写一个受管人格文件（带 .bak 备份）。 */
           const writeManaged = async (file) => {
+            if (!isInsideAgentsRoot(file) && path.resolve(file) !== path.resolve(globalPath())) {
+              throw Object.assign(new Error('目标路径不在人格目录内，已拒绝'), { status: 400 })
+            }
             if (Buffer.byteLength(content, 'utf8') > MAX_FILE_BYTES) {
               throw Object.assign(new Error(`内容超过上限 ${Math.round(MAX_FILE_BYTES / 1024)} KB`), { status: 413 })
             }
@@ -607,7 +636,14 @@ export function apply(ctx) {
                 const deleted = await removeLocal(cwd)
                 return sendJson(res, 200, { saved: true, file: deleted, scope, kind, deleted: true })
               }
-              const target = path.join(cwd, config.localNames[0])
+              const name = config.localNames[0]
+              if (!LEGAL_LOCAL_NAME.test(name)) {
+                throw Object.assign(new Error(`非法人格文件名: ${name}`), { status: 400 })
+              }
+              const target = path.join(cwd, name)
+              try { await fs.access(path.dirname(target)) } catch {
+                throw Object.assign(new Error('目标目录不存在，不会自动创建'), { status: 400 })
+              }
               if (Buffer.byteLength(content, 'utf8') > MAX_FILE_BYTES) {
                 throw Object.assign(new Error(`内容超过上限 ${Math.round(MAX_FILE_BYTES / 1024)} KB`), { status: 413 })
               }
@@ -619,7 +655,6 @@ export function apply(ctx) {
                   // 忽略
                 }
               }
-              await fs.mkdir(path.dirname(target), { recursive: true })
               const tmpLocal = `${target}.tmp-${process.pid}`
               await fs.writeFile(tmpLocal, normalizeText(content), 'utf8')
               await fs.rename(tmpLocal, target)
@@ -681,10 +716,8 @@ export function apply(ctx) {
           if (typeof body.projectPersonaEnabled === 'boolean') config.projectPersonaEnabled = body.projectPersonaEnabled
           if (typeof body.showInSettings === 'boolean') config.showInSettings = body.showInSettings
           if (Array.isArray(body.localNames)) {
-            const names = body.localNames
-              .filter((n) => typeof n === 'string' && n.trim() !== '' && !n.includes('/') && !n.includes('\\') && !n.includes('..'))
-              .map((n) => n.trim())
-            config.localNames = names.length > 0 ? names.slice(0, 5) : DEFAULT_CONFIG.localNames
+            const names = sanitizeLocalNames(body.localNames)
+            config.localNames = names !== null ? names : DEFAULT_CONFIG.localNames
           }
           await persistConfig()
           return sendJson(res, 200, { ok: true, config: { ...config } })
@@ -692,6 +725,9 @@ export function apply(ctx) {
 
         if (route === '/open' && req.method === 'POST') {
           const body = await readBody(req)
+          if (/^\\\\/.test(String(body.cwd ?? '')) || /^\\\\/.test(String(body.path ?? ''))) {
+            throw Object.assign(new Error('不允许 UNC 路径'), { status: 400 })
+          }
           const scope = String(body.scope ?? 'global')
           let target = ''
           if (scope === 'global') {

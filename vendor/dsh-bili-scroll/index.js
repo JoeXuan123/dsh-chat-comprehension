@@ -420,6 +420,19 @@ function reportMeta() {
   const cfg = loadCfg()
   // ⭐ 配置是"随时可能被设置页就地改掉"的东西 ⇒ 每个入口用之前重算一遍（cfg 这个对象要一直指向同一份）
   const refreshCfg = () => { Object.assign(cfg, loadCfg()) }
+  /**
+   * 热重载（HMR）激活本插件时，apply 跑在 hmr.executing 上下文里；此时再调
+   * ctx.settings.update() 会二次进入 hmr.runExclusive 并抛
+   * "HMR transactions cannot be nested"，设置就静默同步失败（上游 2.5.2 / #198）。
+   * 调用前先退出这个 store；其它路径不受影响。
+   */
+  const outsideHmr = (fn) => {
+    try {
+      const ex = ctx.get('hmr')?.executing
+      if (ex && typeof ex.exit === 'function' && ex.getStore()) return ex.exit(fn)
+    } catch { /* 老宿主没有这个字段 */ }
+    return fn()
+  }
 
   /* ─────────────── 值班进阶：联网校时 / 自定义时间 / 关注 UP 主 / 人格页 / 记忆 ───────────────
    * 这一层是 dsh-bili-scroll 之上给这个本机加的东西，全部只读配置、只影响「哪一轮、看谁、怎么说」。
@@ -563,7 +576,7 @@ function reportMeta() {
       if (!row?.ns || typeof ctx.settings?.update !== 'function') {
         throw Object.assign(new Error('DSH 这边没有可写的设置表单（值只落在插件自己的 config.json 里）'), { noForm: true })
       }
-      await ctx.settings.update(row.ns, patch, row.revision)
+      await outsideHmr(() => ctx.settings.update(row.ns, patch, row.revision))
       // ⭐ READBACK（2026-10-18）：update() 不报错 ≠ 值真的生效 ✗
       //   三四位用户装了 0.1.9 后开关照样弹回，而界面**没有**出现"没同步"提示
       //   ⇒ 说明 host.ok 判成了成功、值却没落进生效层 ⇒ 必须**回读用户层**再确认一遍 ✓

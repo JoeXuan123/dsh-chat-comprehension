@@ -56,9 +56,11 @@ export function storyboardToolSpec() {
       input: {
         type: 'string',
         required: true,
-        description: 'Local absolute path (mp4/mov/mkv/webm...), or an http(s) link such as a Bilibili ' +
-          'video URL. Links are downloaded once at low resolution for scanning; video_zoom re-reads ' +
-          'the original stream at high resolution.',
+        description: 'Local absolute path (mp4/mov/mkv/webm...), or an http(s) video page / direct link. ' +
+          'yt-dlp-supported sites (Bilibili, YouTube, Douyin, ... ) are resolved directly; when yt-dlp does ' +
+          'not recognize a page, the plugin sniffs the page scripts or a headless Edge/Chrome for the real ' +
+          'media URL. Links are downloaded once at low resolution for scanning; video_zoom re-reads the ' +
+          'original stream at high resolution.',
       },
       from: {
         type: 'number',

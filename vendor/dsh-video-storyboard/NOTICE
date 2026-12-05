@@ -10,3 +10,10 @@ Documentation images in `docs/` are not part of that grant:
 
 No third-party footage, model weights or binaries are redistributed in this repository. See
 `CREDITS.md` for the projects this one takes ideas from.
+
+
+## 本插件内的改动（0.5.1）
+
+页面嗅探与取源层（`src/sniff.mjs`、`src/storyboard/source.js`）、远程取源兜底与安全闸，
+移植/改写自 [workbuddy-video-comprehension](https://github.com/JoeXuan123/workbuddy-video-comprehension)
+（MIT，Copyright (c) 2026 video-comprehension contributors）；按 MIT 许可随本包分发。

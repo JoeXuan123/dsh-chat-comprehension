@@ -686,12 +686,12 @@ window.__ModuleLoader__.load({
               })))
     }
 
-    function VideoCard({ info, busy, onLogin, onInstallYtdlp, onRefresh, biliLoggedIn }) {
+    function VideoCard({ info, busy, onLogin, onSniff, onInstallYtdlp, onRefresh, biliLoggedIn }) {
       const sb = (info && info.storyboard) || { installed: false }
       const yt = (info && info.ytdlp) || { found: false }
       const card = info && info.lastCard
       const results = card && Array.isArray(card.results) ? card.results : []
-      return h(Card, { title: 'QQ 分享的视频', sub: '对方在 QQ 里分享 B站 视频，机器人用视频分镜插件去看' },
+      return h(Card, { title: '看视频', sub: 'QQ 里的视频链接、本地视频、yt-dlp 支持的站点，以及需要嗅探的网页播放器' },
         !info ? h('div', { className: 'dc-empty' }, '读取中…') : h('div', null,
           !sb.installed ? h('div', { className: 'dc-banner' }, '视频分镜插件（dsh-video-storyboard）没装：机器人能拿到链接，但看不了画面。装法见「环境」页。') : null,
           sb.installed && !yt.found ? h('div', { className: 'dc-banner' }, '还差 yt-dlp：分镜插件靠它拉 B站 视频。') : null,
@@ -699,7 +699,18 @@ window.__ModuleLoader__.load({
             h(Badge, { tone: sb.installed ? 'ok' : 'warn' }, sb.installed ? '分镜 v' + sb.version : '分镜未装'),
             h(Badge, { tone: yt.found ? 'ok' : 'warn' }, yt.found ? 'yt-dlp ' + yt.version : 'yt-dlp 未装'),
             h(Badge, { tone: info.ffmpeg ? 'ok' : 'warn' }, info.ffmpeg ? 'ffmpeg 已就绪' : 'ffmpeg 未装'),
+            h(Badge, { tone: info.sniff ? (info.browser ? 'ok' : 'warn') : undefined },
+              info.sniff ? (info.browser ? '网页嗅探已开' : '网页嗅探缺浏览器') : '网页嗅探关'),
             !yt.found ? h(Btn, { icon: 'save', disabled: busy.ytdlp, onClick: onInstallYtdlp }, busy.ytdlp ? '安装中…' : '一键装 yt-dlp') : null),
+          h(ToggleRow, {
+            label: '网页嗅探（yt-dlp 不认识的页面）',
+            note: info.browser
+              ? '用无头 Edge/Chrome 打开页面，监听播放器真正请求的视频地址；用全新临时配置，不带你的登录态。静态页面一两秒就能找到。'
+              : '没找到 Edge/Chrome；先装一个，或在 ~/.dsh/video.json 里写 browserPath。',
+            on: info.sniff !== false,
+            disabled: busy['video-sniff'] || (!info.sniff && !info.browser),
+            onChange: onSniff,
+          }),
           h(ToggleRow, {
             label: '用 B站 专用号的登录看高清',
             note: info.cookiesConfigured && !info.cookiesOurs ? '你在 video.json 里自己配了 cookies，这里不改动它' : (biliLoggedIn ? '默认关：匿名最高 480P，看分镜够用。打开后会把专用号登录信息写成一份只给分镜插件用的 cookies 文件；关掉就删掉' : '要先在上面「账号」里扫码登录专用号'),
@@ -716,9 +727,10 @@ window.__ModuleLoader__.load({
             : h('div', { className: 'dc-note' }, card ? '收到过卡片，但里面没有能识别的内容' : '还没收到过。QQ 网关重启后，对方分享一个 B站 视频就会显示在这里。'),
           h('div', { className: 'dc-row', style: { marginTop: '10px' } }, h(Btn, { icon: 'refresh', onClick: onRefresh }, '刷新')),
           h('div', { className: 'dc-note', style: { marginTop: '8px' } },
-            '· 卡片里的 b23.tv 短链会在本机解开成视频地址，只访问 B站 自己的域名。', h('br'),
+            '· 支持本机视频、直链，以及 yt-dlp 的 1700+ 站点（B站/YouTube/抖音等）；yt-dlp 认不出的网页用嗅探兜底。', h('br'),
+            '· 卡片里的 b23.tv 短链会在本机解开成视频地址，只访问公开 http(s) 地址；内网/回环会被拒绝。', h('br'),
             '· 群里 QQ 只把 @机器人 的消息交给它；直接转发卡片到群里通常收不到，私聊最稳。', h('br'),
-            '· 每看一个视频会花模型 token（一张分镜图约 384 token）。')))
+            '· 每看一个视频会花模型 token（一张分镜图约 384 token）；长视频第一次分析要下载整条视频。')))
     }
 
     function CompanionPage() {
@@ -1694,6 +1706,15 @@ window.__ModuleLoader__.load({
         await loadVideo()
       }), [runBusy, say, loadVideo])
 
+      const setVideoSniff = useCallback((on) => runBusy('video-sniff', async () => {
+        try {
+          const r = await post(CC + '/video/sniff', { on })
+          setVideoInfo((v) => ({ ...(v || {}), ...r }))
+          say(on ? '已开启网页嗅探：yt-dlp 不认识的页面会用无头 Edge/Chrome 找视频地址' : '已关闭网页嗅探：只走 yt-dlp 支持的站点', 'ok')
+        } catch (error) { say(errText(error), 'err') }
+        await loadVideo()
+      }), [runBusy, say, loadVideo])
+
       const installYtdlp = useCallback(() => runBusy('ytdlp', async () => {
         try {
           const r = await post(CC + '/doctor/install', { what: 'yt-dlp' })
@@ -2124,7 +2145,7 @@ window.__ModuleLoader__.load({
                 biliCfg.transcribe ? h(Btn, { icon: 'save', disabled: busy.asr, onClick: () => runBusy('asr', () => post(BILI + '/install-asr', {}).then(() => say('开始装转写依赖，日志里看进度', 'ok')).catch((e) => say(errText(e), 'err'))) }, '装转写依赖') : null,
               )),
             h('div', { className: 'dc-list', style: { gap: '16px' } },
-            h(VideoCard, { info: videoInfo, busy, onLogin: setVideoLogin, onInstallYtdlp: installYtdlp, onRefresh: loadVideo, biliLoggedIn: loggedIn }),
+            h(VideoCard, { info: videoInfo, busy, onLogin: setVideoLogin, onSniff: setVideoSniff, onInstallYtdlp: installYtdlp, onRefresh: loadVideo, biliLoggedIn: loggedIn }),
             h(Card, { title: '今天', sub: '日志与报告' },
               h('pre', { className: 'dc-pre' }, logLines.length ? logLines.join('\n') : (!bili ? (loading ? '读取中…' : 'B站 值班插件没响应') : '还没有日志')),
               h('div', { className: 'dc-note', style: { marginTop: '10px', wordBreak: 'break-all' } }, (bili && bili.reportPath) || '报告还没生成'),

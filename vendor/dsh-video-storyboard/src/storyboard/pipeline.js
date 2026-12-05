@@ -14,7 +14,7 @@
 import { cpus } from 'node:os';
 
 import { probeVideo, DEFAULT_FFMPEG, DEFAULT_FFPROBE } from './probe.js';
-import { resolveInput } from './fetch.js';
+import { resolveInput } from './source.js';
 import { loadTranscriptFile } from './transcript-file.js';
 import { detectDarkRuns, refineCutsByWindow, scanShots, spikeCuts, suppressClose } from './scan.js';
 import { tagCuts } from './flash.js';

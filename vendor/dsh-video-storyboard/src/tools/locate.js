@@ -6,7 +6,7 @@
  */
 
 import { formatMatches, matchSegments, recallSegments } from '../storyboard/locate.js';
-import { resolveInput } from '../storyboard/fetch.js';
+import { resolveInput } from '../storyboard/source.js';
 import { runStoryboard } from '../storyboard/pipeline.js';
 
 export async function execute(ctx, args) {

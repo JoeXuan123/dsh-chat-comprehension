@@ -1,6 +1,6 @@
 {
   "name": "dsh-chat-comprehension",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": false,
   "type": "module",
   "description": "DeepSeek Harness 聊天理解/陪伴套件：局部人格 + QQ 联动 + 专属记忆 + B站值班 + 表情包 + 文字转语音，一个入口。",
@@ -33,7 +33,7 @@
   ],
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "react": "^18.3.1",
+    "react": "^18.3.1 || ^19.0.0",
     "@tencent-connect/dsh-qqbot": "*"
   },
   "dsh": {
@@ -42,10 +42,7 @@
     },
     "client": {
       "platform": "web",
-      "inject": [
-        "@deepseek-ai/dsh-client-runtime",
-        "@deepseek-ai/dsh-client-ui-settings"
-      ]
+      "inject": []
     }
   },
   "license": "MIT",
@@ -59,5 +56,8 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.1"
+  },
+  "engines": {
+    "dsh": "^0.2.2-alpha.5 || ^0.2.3-alpha.1"
   }
 }
