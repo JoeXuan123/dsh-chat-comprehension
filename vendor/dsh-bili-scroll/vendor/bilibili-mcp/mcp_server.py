@@ -773,31 +773,23 @@ import subprocess
 
 def _extract_cover_from_video(video_path: str) -> Picture:
     """从视频第3秒截取一帧作为封面，返回 Picture 对象"""
-    tmp_cover = os.path.join(tempfile.gettempdir(), f"bili_cover_{os.getpid()}.png")
-    try:
-        subprocess.run(
-            ["ffmpeg", "-y", "-ss", "3", "-i", video_path,
-             "-vframes", "1", "-q:v", "2", tmp_cover],
-            capture_output=True, timeout=30,
-        )
-        if os.path.isfile(tmp_cover) and os.path.getsize(tmp_cover) > 0:
-            return Picture.from_file(tmp_cover)
-    finally:
-        if os.path.isfile(tmp_cover):
-            os.remove(tmp_cover)
-    # fallback: 第0秒
-    tmp_cover2 = os.path.join(tempfile.gettempdir(), f"bili_cover2_{os.getpid()}.png")
-    try:
-        subprocess.run(
-            ["ffmpeg", "-y", "-ss", "0", "-i", video_path,
-             "-vframes", "1", "-q:v", "2", tmp_cover2],
-            capture_output=True, timeout=30,
-        )
-        if os.path.isfile(tmp_cover2) and os.path.getsize(tmp_cover2) > 0:
-            return Picture.from_file(tmp_cover2)
-    finally:
-        if os.path.isfile(tmp_cover2):
-            os.remove(tmp_cover2)
+    for seek in ("3", "0"):
+        fd, tmp_cover = tempfile.mkstemp(prefix="bili_cover_", suffix=".png")
+        os.close(fd)
+        try:
+            subprocess.run(
+                ["ffmpeg", "-y", "-ss", seek, "-i", video_path,
+                 "-vframes", "1", "-q:v", "2", tmp_cover],
+                capture_output=True, timeout=30,
+            )
+            if os.path.isfile(tmp_cover) and os.path.getsize(tmp_cover) > 0:
+                return Picture.from_file(tmp_cover)
+        finally:
+            try:
+                if os.path.isfile(tmp_cover):
+                    os.remove(tmp_cover)
+            except OSError:
+                pass
     raise RuntimeError(f"无法从视频截取封面: {video_path}")
 
 @tool()
@@ -1442,6 +1434,8 @@ def _transcribe_paths(bv: str):
     script = DUTY_HOME / "asr.py"
     if not script.exists():
         return None, "找不到 asr.py（家目录里没有转写脚本）", None
+    if not re.fullmatch(r"BV[0-9A-Za-z]{10}", str(bv or "")):
+        return None, "参数不对：要给合法 BV 号（BV + 10 位字母数字）", None
     out = DUTY_HOME / "tmp" / (bv + ".txt")
     out.parent.mkdir(parents=True, exist_ok=True)
     return py, script, out
@@ -1524,8 +1518,8 @@ async def bili_transcribe(bvid: str) -> str:
     if denied:
         return denied
     bv = str(bvid or "").strip()
-    if not bv.startswith("BV"):
-        return "参数不对：要给 BV 号"
+    if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bv):
+        return "参数不对：要给合法 BV 号（BV + 10 位字母数字）"
     # ⭐ 2026-10-25 二次修（真机实测）：直接 await 整条转写 ⇒ 客户端 60s 超时，
     #    那一轮白等一次、还记了句"转写超时"✗
     #    ⇒ 现在只等 _TRANSCRIBE_WAIT 秒：跑完就回文本，没跑完就**把 job_id 交回去**，
@@ -1564,8 +1558,8 @@ async def bili_transcribe_start(bvid: str) -> str:
     if denied:
         return json.dumps({"ok": False, "error": denied}, ensure_ascii=False)
     bv = str(bvid or "").strip()
-    if not bv.startswith("BV"):
-        return json.dumps({"ok": False, "error": "参数不对：要给 BV 号"}, ensure_ascii=False)
+    if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bv):
+        return json.dumps({"ok": False, "error": "参数不对：要给合法 BV 号（BV + 10 位字母数字）"}, ensure_ascii=False)
     py, why, _out = _transcribe_paths(bv)
     if not py:
         return json.dumps({"ok": False, "error": why}, ensure_ascii=False)

@@ -83,12 +83,18 @@ function sha256Of(file) {
  */
 async function expectedSha(source) {
   if (source.sha) return String(source.sha).toLowerCase()
-  try {
-    const r = await fetch(source.url + '.sha256')
-    if (!r.ok) return null
-    const m = /([0-9a-f]{64})/i.exec(await r.text())
-    return m ? m[1].toLowerCase() : null
-  } catch { return null }
+  const urls = []
+  if (source.shaUrl) urls.push(source.shaUrl)
+  if (source.url && !urls.includes(source.url + '.sha256')) urls.push(source.url + '.sha256')
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { signal: AbortSignal.timeout(12_000) })
+      if (!r.ok) continue
+      const m = /([0-9a-f]{64})/i.exec(await r.text())
+      if (m) return m[1].toLowerCase()
+    } catch { /* try next */ }
+  }
+  return null
 }
 
 /** 在目录树里按文件名找可执行文件（递归） */
@@ -131,28 +137,39 @@ export async function ensureUv({ dir, log = () => {} }) {
   mkdirSync(tmp, { recursive: true })
 
   // 源按顺序试：每个候选资产名 ×（直连 → 两个国内能用的 GitHub 加速代理）
-  //          → 最后兜底是 PyPI 镜像上的 uv wheel（win32 才有，且只有 x64 的 wheel）
+  //          → 最后兜底是 PyPI 镜像上的 uv wheel（支持 win32 / linux / darwin，且自带官方 sha256）
   const sources = a.names.flatMap((name) => {
     const asset = `https://github.com/astral-sh/uv/releases/latest/download/${name}`
+    const shaUrl = asset + '.sha256'
     return [
-      { label: `GitHub 直连（${name}）`, url: asset, file: join(tmp, name) },
-      { label: `GitHub 加速代理 gh-proxy.com（${name}）`, url: `https://gh-proxy.com/${asset}`, file: join(tmp, name) },
-      { label: `GitHub 加速代理 ghproxy.net（${name}）`, url: `https://ghproxy.net/${asset}`, file: join(tmp, name) },
+      { label: `GitHub 直连（${name}）`, url: asset, shaUrl, file: join(tmp, name) },
+      { label: `GitHub 加速代理 gh-proxy.com（${name}）`, url: `https://gh-proxy.com/${asset}`, shaUrl, file: join(tmp, name) },
+      { label: `GitHub 加速代理 ghproxy.net（${name}）`, url: `https://ghproxy.net/${asset}`, shaUrl, file: join(tmp, name) },
     ]
   })
-  if (process.platform === 'win32') {
+  const wheelPattern = (() => {
+    const p = process.platform, arch = process.arch
+    if (p === 'win32') return arch === 'arm64' ? /win_arm64\.whl$/ : arch === 'ia32' ? /win32\.whl$/ : /win_amd64\.whl$/
+    if (p === 'darwin') return arch === 'arm64' ? /macosx_[^.]*arm64\.whl$/ : /macosx_[^.]*x86_64\.whl$/
+    if (p === 'linux') {
+      const libc = isMusl() ? 'musllinux' : 'manylinux'
+      if (arch === 'x64') return new RegExp(`${libc}_[^.]*x86_64\\.whl$`)
+      if (arch === 'arm64') return new RegExp(`${libc}_[^.]*aarch64\\.whl$`)
+    }
+    return null
+  })()
+  if (wheelPattern) {
     try {
-      const r = await fetch('https://pypi.tuna.tsinghua.edu.cn/pypi/uv/json')
+      const r = await fetch('https://pypi.tuna.tsinghua.edu.cn/pypi/uv/json', { signal: AbortSignal.timeout(15_000) })
       const j = await r.json()
-      // ⚠️ PyPI 的 urls 顺序**不保证最新在前** ⇒ 必须按版本号自己排序挑最新（踩过：取到了 0.2.33 的老版本 ✗）
-      const verOf = (name) => { const m = /-(\d+\.\d+\.\d+(?:[.-][0-9A-Za-z.]+)?)-py3-none-win_amd64\.whl$/.exec(String(name)); return m ? m[1] : '0.0.0' }
+      const verOf = (name) => { const m = /^uv-(\d+\.\d+\.\d+(?:[.-][0-9A-Za-z.]+)?)-/.exec(String(name)); return m ? m[1] : '0.0.0' }
       const cmpVer = (a, b) => {
         const A = verOf(a).split(/[.-]/).map(Number), B = verOf(b).split(/[.-]/).map(Number)
         for (let i = 0; i < 4; i++) { if ((A[i] || 0) !== (B[i] || 0)) return (B[i] || 0) - (A[i] || 0) }
         return 0
       }
       const w = (j.urls || [])
-        .filter((u) => /win_amd64\.whl$/.test(String(u.filename)))
+        .filter((u) => wheelPattern.test(String(u.filename)))
         .sort((x, y) => cmpVer(x.filename, y.filename))[0]
       if (w?.url) {
         sources.push({ label: 'PyPI 清华镜像（uv wheel）', url: w.url, file: join(tmp, String(w.filename)), sha: w.digests?.sha256 })
@@ -169,7 +186,7 @@ export async function ensureUv({ dir, log = () => {} }) {
       rmSync(tmp, { recursive: true, force: true })
       mkdirSync(tmp, { recursive: true })
       log(`正在下载 uv —— ${s.label}`)
-      const res = await fetch(s.url)
+      const res = await fetch(s.url, { signal: AbortSignal.timeout(120_000) })
       if (!res.ok) { log(`  → 返回 ${res.status}，换下一个源`); continue }
       await pipeline(Readable.fromWeb(res.body), createWriteStream(s.file))
       const mb = (statSync(s.file).size / 1048576).toFixed(1)

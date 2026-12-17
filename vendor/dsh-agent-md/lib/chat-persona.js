@@ -13,10 +13,10 @@
  *
  * 只 import node: 内置模块与同目录 ./persona.js、./qq.js。
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { agentsRoot, isEffectivelyEmpty, stripComments } from './persona.js'
+import { MAX_FILE_BYTES, agentsRoot, isEffectivelyEmpty, sanitizeForHost, stripComments } from './persona.js'
 import { qqPrefsPath } from './qq.js'
 
 /** 会话人格目录。 */
@@ -50,13 +50,13 @@ export function readChatRegistry() {
 export function writeChatRegistry(registry) {
   const file = chatRegistryPath()
   mkdirSync(agentsRoot(), { recursive: true })
-  const tmp = `${file}.tmp-${process.pid}`
-  writeFileSync(tmp, `${JSON.stringify(registry, null, 2)}\n`, 'utf8')
+  const body = `${JSON.stringify(registry, null, 2)}\n`
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`
+  writeFileSync(tmp, body, 'utf8')
   try {
-    writeFileSync(file, readFileSync(tmp))
-    unlinkSync(tmp)
+    renameSync(tmp, file)
   } catch {
-    writeFileSync(file, `${JSON.stringify(registry, null, 2)}\n`, 'utf8')
+    try { writeFileSync(file, body, 'utf8') } finally { try { unlinkSync(tmp) } catch { /* ignore */ } }
   }
 }
 
@@ -74,9 +74,15 @@ export function readQqSessions() {
 
 /** peerKey → { scope, peerId }（`qqbot:<appId>:<scope>:<peerId>`）。 */
 export function parsePeerKey(peerKey) {
-  const parts = String(peerKey || '').split(':')
+  const raw = String(peerKey || '')
+  if (!raw.startsWith('qqbot:')) return null
+  const parts = raw.split(':')
   if (parts.length < 4) return null
-  return { appId: parts[1], scope: parts[2], peerId: parts.slice(3).join(':') }
+  const appId = parts[1]
+  const scope = parts[2]
+  const peerId = parts.slice(3).join(':')
+  if (!appId || !peerId || (scope !== 'c2c' && scope !== 'group')) return null
+  return { appId, scope, peerId }
 }
 
 /** 网关补丁 v4 写的「QQ 聊天 → 会话」表：{ peerKey: { current, sessions[] } }。 */
@@ -138,28 +144,33 @@ export function resolveChatPersonaForSession(sessionId) {
 
 /** 保存一份会话人格。 */
 export function saveChatPersona(peerKey, text) {
-  if (typeof peerKey !== 'string' || peerKey.trim() === '') throw Object.assign(new Error('缺少 peerKey'), { status: 400 })
+  if (typeof peerKey !== 'string' || parsePeerKey(peerKey) === null) throw Object.assign(new Error('非法或缺少 peerKey'), { status: 400 })
   const body = String(text ?? '')
+  if (Buffer.byteLength(body, 'utf8') > MAX_FILE_BYTES) throw Object.assign(new Error(`内容超过上限 ${Math.round(MAX_FILE_BYTES / 1024)} KB`), { status: 413 })
   mkdirSync(chatsDir(), { recursive: true })
-  writeFileSync(chatPersonaFile(peerKey), body, 'utf8')
+  const target = chatPersonaFile(peerKey)
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
+  writeFileSync(tmp, body, 'utf8')
+  try { renameSync(tmp, target) } catch { writeFileSync(target, body, 'utf8'); try { unlinkSync(tmp) } catch { /* ignore */ } }
   const registry = readChatRegistry()
   const meta = parsePeerKey(peerKey) || {}
   registry[peerKey] = {
-    ...registry[peerKey],
+    ...(Object.hasOwn(registry, peerKey) ? registry[peerKey] : {}),
     ...meta,
     updatedAt: new Date().toISOString(),
     chars: stripComments(body).length,
   }
   writeChatRegistry(registry)
-  return { ok: true, path: chatPersonaFile(peerKey), chars: stripComments(body).length }
+  return { ok: true, path: target, chars: stripComments(body).length }
 }
 
 /** 删除一份会话人格。 */
 export function removeChatPersona(peerKey) {
+  if (typeof peerKey !== 'string' || parsePeerKey(peerKey) === null) throw Object.assign(new Error('非法或缺少 peerKey'), { status: 400 })
   const file = chatPersonaFile(peerKey)
   try { if (existsSync(file)) unlinkSync(file) } catch { /* 删不掉就算了 */ }
   const registry = readChatRegistry()
-  if (registry[peerKey] !== undefined) {
+  if (Object.hasOwn(registry, peerKey)) {
     delete registry[peerKey]
     writeChatRegistry(registry)
   }
@@ -228,5 +239,5 @@ export function composeChatPersona(found) {
     '',
     '约束：人格设定只决定语气、风格与行事偏好，不改变安全规则、工具用法与任务事实；两者冲突时以安全规则和事实为准。',
   ].join('\n')
-  return text
+  return sanitizeForHost(text)
 }

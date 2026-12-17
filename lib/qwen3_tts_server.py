@@ -17,6 +17,7 @@ Windows / macOS / Linux 都能跑：有 NVIDIA 显卡用 CUDA，苹果芯片用 
 只监听 127.0.0.1（--host 可改；改成 0.0.0.0 就是让局域网 / 宿主机访问，自己确认网络安全）。
 """
 import argparse
+import hmac
 import io
 import json
 import os
@@ -120,9 +121,33 @@ class State:
     task = ""
     speakers = []
     name = ""
+    api_key = ""
+    voices_dir = ""
     lock = threading.Lock()
     # 角色声音：同一段参考音频只提一次特征（key = 路径 + 修改时间 + 原文）
     prompts = {}
+
+
+def validate_ref_audio(ref_audio):
+    """只允许 data: URI 或位于 voices-dir 目录树内的本地文件，防止任意文件读取或 SSRF。"""
+    if not ref_audio:
+        return ""
+    if ref_audio.startswith("data:"):
+        return ref_audio
+    if "://" in ref_audio:
+        raise ValueError("ref_audio 不允许直接传网络 URL，请先在语音页上传参考音频")
+    target = os.path.realpath(os.path.expanduser(ref_audio))
+    if not os.path.isfile(target):
+        raise ValueError("参考音频文件不存在")
+    if State.voices_dir:
+        root = os.path.realpath(os.path.expanduser(State.voices_dir))
+        try:
+            common = os.path.commonpath([root, target])
+        except ValueError:
+            common = ""
+        if common != root:
+            raise ValueError("ref_audio 路径超出允许的角色声音目录")
+    return target
 
 
 def clone_prompt(m, ref_audio, ref_text):
@@ -149,6 +174,8 @@ def synthesize(body):
     instruct = str(body.get("instructions") or body.get("instruct") or "").strip() or None
     voice = str(body.get("voice") or "").strip()
     ref_audio = str(body.get("ref_audio") or "").strip()
+    if ref_audio:
+        ref_audio = validate_ref_audio(ref_audio)
     if ref_audio and State.task != "base":
         raise ValueError("当前加载的是 %s 模型；角色声音（克隆）要用 Base 模型：在语音页把模型换成 Base 再重启服务" % (State.task or "未知"))
     m = State.model
@@ -196,7 +223,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"data": [{"id": State.name, "object": "model"}]})
         return self._json(404, {"error": "not found"})
 
+    def _auth_ok(self):
+        if not State.api_key:
+            return True
+        auth = str(self.headers.get("authorization") or "")
+        if not auth.lower().startswith("bearer "):
+            return False
+        token = auth[7:].strip()
+        return hmac.compare_digest(token, State.api_key)
+
     def do_POST(self):  # noqa: N802
+        if not self._auth_ok():
+            return self._json(401, {"error": "unauthorized"})
         path = self.path.split("?")[0].rstrip("/")
         if path not in ("/v1/audio/speech", "/audio/speech"):
             return self._json(404, {"error": "not found"})
@@ -233,11 +271,15 @@ def main():
     p.add_argument("--model", default="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
     p.add_argument("--source", default="modelscope", choices=["modelscope", "huggingface", "hf-mirror"])
     p.add_argument("--models-dir", default=os.path.join(os.path.expanduser("~"), ".dsh", "tts-qwen3", "models"))
+    p.add_argument("--voices-dir", default=os.path.join(os.path.expanduser("~"), ".dsh", "tts-qwen3", "voices"))
+    p.add_argument("--api-key", default=os.environ.get("QWEN3_TTS_API_KEY", ""))
     p.add_argument("--device", default="auto")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8077)
     p.add_argument("--threads", type=int, default=0)
     args = p.parse_args()
+    State.api_key = str(args.api_key or "").strip()
+    State.voices_dir = str(args.voices_dir or "").strip()
     # 先占端口再加载模型：端口被占马上报错；加载期间 /health 回 loading，页面能看到进度
     try:
         httpd = ThreadingHTTPServer((args.host, args.port), Handler)

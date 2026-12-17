@@ -1,4 +1,4 @@
-import { jsonObject, knownHost, readBody, sendJson } from "../http.js";
+import { isOwnerPeer, jsonObject, knownHost, readBody, sendJson } from "../http.js";
 import { PERSONA_LAYERS } from "../persona.js";
 import { validTurns, validWechatBuffer, validWechatContext, MAX_WECHAT_BUFFER_SECONDS, MAX_WECHAT_CONTEXT } from "../worldSwitch.js";
 import { validArchiveScope } from "../archiveSelection.js";
@@ -108,10 +108,10 @@ export async function handleConsole(sources, actions, request) {
 export function consoleRoute(sources, actions, allowedHosts = []) {
     return {
         kind: 'prefix', path: CONSOLE_PREFIX,
-        handler: async (req, res) => {
+        handler: async (req, res, peer) => {
             let result;
             try {
-                if (req.headers['sec-fetch-site'] === 'cross-site' || !knownHost(req.headers.host, allowedHosts))
+                if (!isOwnerPeer(peer) || req.headers['sec-fetch-site'] === 'cross-site' || !knownHost(req.headers.host, allowedHosts))
                     result = { status: 403, body: { error: 'cross-site requests are not allowed' } };
                 else {
                     const method = req.method ?? 'GET';

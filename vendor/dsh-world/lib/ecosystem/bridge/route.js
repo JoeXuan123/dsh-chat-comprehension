@@ -1,4 +1,4 @@
-import { jsonObject, knownHost, readBody, sendJson } from "../../http.js";
+import { isOwnerPeer, jsonObject, knownHost, readBody, sendJson } from "../../http.js";
 import { HomeUnavailable } from "./bridge.js";
 export const BRIDGE_PATH = '/dsh-world/bridge/say';
 const MAX_BODY_BYTES = 32 * 1024;
@@ -32,10 +32,13 @@ async function handleSay(bridge, req, allowedHosts) {
 export function bridgeRoute(bridge, allowedHosts = []) {
     return {
         kind: 'exact', path: BRIDGE_PATH,
-        handler: async (req, res) => {
+        handler: async (req, res, peer) => {
             let result;
             try {
-                result = await handleSay(bridge(), req, allowedHosts);
+                if (!isOwnerPeer(peer))
+                    result = { status: 403, body: { error: 'forbidden' } };
+                else
+                    result = await handleSay(bridge(), req, allowedHosts);
             }
             catch {
                 result = { status: 500, body: { error: 'internal error' } };

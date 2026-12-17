@@ -1,14 +1,26 @@
-/** The request body as text, or undefined past `limit` bytes (still drained, so the client sees the answer). */
+/** The request body as text, or undefined past `limit` bytes (drains up to 4x limit before destroying). */
 export async function readBody(req, limit) {
     const chunks = [];
     let size = 0;
+    const maxDrain = Math.max(limit * 4, limit + 65536);
     for await (const chunk of req) {
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         size += buffer.length;
         if (size <= limit)
             chunks.push(buffer);
+        else if (size > maxDrain) {
+            try { req.destroy(); } catch {}
+            return undefined;
+        }
     }
     return size > limit ? undefined : Buffer.concat(chunks).toString('utf8');
+}
+/** DSH 0.3.0+ passes `peer` with `principal.kind`; DSH 0.2.x leaves `peer` undefined (local-only). */
+export function isOwnerPeer(peer) {
+    if (!peer || typeof peer !== 'object')
+        return true;
+    const kind = peer.principal && typeof peer.principal.kind === 'string' ? peer.principal.kind : '';
+    return kind === '' || kind === 'owner';
 }
 /** The parsed JSON object of a body, or undefined when it is not one. */
 export function jsonObject(raw) {

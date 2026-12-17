@@ -1,4 +1,4 @@
-import { jsonObject, knownHost, readBody, sendJson } from "../../http.js";
+import { isOwnerPeer, jsonObject, knownHost, readBody, sendJson } from "../../http.js";
 /**
  * The QQ module's few doors, on the same webServer as the console. The `/dsh-world/qq` prefix is never eaten
  * by the console's `/dsh-world` prefix (the host matches the longer one first).
@@ -84,8 +84,8 @@ async function write(qq, doors, path, body) {
 export function qqRoute(qq, allowedHosts = [], doors) {
     return {
         kind: 'prefix', path: QQ_PREFIX,
-        handler: async (req, res) => {
-            if (!allowed(req, allowedHosts)) {
+        handler: async (req, res, peer) => {
+            if (!isOwnerPeer(peer) || !allowed(req, allowedHosts)) {
                 sendJson(res, { status: 403, body: { error: 'forbidden' } });
                 return;
             }

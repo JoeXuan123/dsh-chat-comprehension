@@ -18,6 +18,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { assertFetchableUrl, assertFetchableUrlResolved } from './storyboard/url.js';
 
 const execFileAsync = promisify(execFile);
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -27,35 +28,37 @@ export const SNIFF_UA =
 
 const MEDIA_EXT = new Set(['m3u8', 'mpd', 'mp4', 'm4v', 'webm', 'mov', 'flv', 'mkv']);
 
-/** 与 url.js 同一份内网名单：嗅探只对公网 http(s) 地址发请求 */
-const PRIVATE_HOST = [
-  /^localhost$/i,
-  /^127\./,
-  /^0\./,
-  /^10\./,
-  /^192\.168\./,
-  /^172\.(1[6-9]|2\d|3[01])\./,
-  /^169\.254\./,
-  /^\[?::1\]?$/,
-  /^\[?f[cd][0-9a-f]{2}:/i,
-];
-
 /** DRM 许可证请求的特征：看到了就如实上报，不去碰 */
 const LICENSE_RE = /widevine|fairplay|playready|clearkey|cenc|getlicense|\/license\/|drm\/license/i;
 
 export function isPublicHttpUrl(raw) {
   try {
-    const u = new URL(String(raw));
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    return !PRIVATE_HOST.some((re) => re.test(u.hostname));
+    assertFetchableUrl(raw);
+    return true;
   } catch {
     return false;
   }
 }
 
-function assertPublic(raw) {
-  if (!isPublicHttpUrl(raw)) throw new Error(`only public http(s) links are fetched: ${raw}`);
-  return raw;
+async function assertPublicResolved(raw) {
+  return await assertFetchableUrlResolved(raw);
+}
+
+async function fetchPublic(rawUrl, opts = {}, maxRedirects = 5) {
+  let current = await assertPublicResolved(rawUrl);
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const res = await fetch(current, { ...opts, redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return { res, finalUrl: current };
+      try { await res.body?.cancel?.(); } catch {}
+      if (hop === maxRedirects) throw new Error('too many redirects');
+      current = await assertPublicResolved(new URL(loc, current).href);
+      continue;
+    }
+    return { res, finalUrl: current };
+  }
+  throw new Error('too many redirects');
 }
 
 export function kindOf(url, mime = '') {
@@ -91,17 +94,29 @@ function pageHeaders(referer) {
 
 async function readTextLimited(res, maxBytes) {
   const len = Number(res.headers.get('content-length')) || 0;
-  if (len > maxBytes) return null;
+  if (len > maxBytes) {
+    try { await res.body?.cancel?.(); } catch {}
+    return null;
+  }
   const reader = res.body?.getReader?.();
   if (!reader) return '';
   const chunks = [];
   let got = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    got += value.byteLength;
-    chunks.push(value);
-    if (got > maxBytes) break;
+  let truncated = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      got += value.byteLength;
+      chunks.push(value);
+      if (got > maxBytes) {
+        truncated = true;
+        break;
+      }
+    }
+  } finally {
+    if (truncated) { try { await reader.cancel(); } catch {} }
+    try { reader.releaseLock(); } catch {}
   }
   const merged = new Uint8Array(got);
   let offset = 0;
@@ -111,8 +126,11 @@ async function readTextLimited(res, maxBytes) {
 
 async function fetchText(url, referer, maxBytes, timeoutMs) {
   try {
-    const res = await fetch(url, { headers: pageHeaders(referer), redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
-    if (!res.ok) return null;
+    const { res } = await fetchPublic(url, { headers: pageHeaders(referer), signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) {
+      try { await res.body?.cancel?.(); } catch {}
+      return null;
+    }
     return await readTextLimited(res, maxBytes);
   } catch {
     return null;
@@ -160,14 +178,15 @@ function collectFromText(text, base, found, source) {
  *   | {ok:false, reason:'page-unreachable'|'not-a-page'|'no-media', detail?:string, pageTitle?:string}>}
  */
 export async function staticSniff(url, { timeoutMs = 8000 } = {}) {
-  const page = assertPublic(url);
   let res;
+  let finalUrl;
   try {
-    res = await fetch(page, { headers: pageHeaders(), redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+    const fetched = await fetchPublic(url, { headers: pageHeaders(), signal: AbortSignal.timeout(timeoutMs) });
+    res = fetched.res;
+    finalUrl = fetched.finalUrl;
   } catch (error) {
     return { ok: false, reason: 'page-unreachable', detail: error.message };
   }
-  const finalUrl = res.url || page;
   const ctype = (res.headers.get('content-type') || '').toLowerCase();
 
   // 链接本身就是媒体文件（yt-dlp 没认出来，但内容类型说明了一切）
@@ -301,7 +320,10 @@ function pickHeaders(headers = {}) {
   const out = {};
   for (const name of ['Referer', 'User-Agent', 'Cookie', 'Origin']) {
     const value = get(name.toLowerCase());
-    if (value) out[name] = String(value);
+    if (value) {
+      const clean = String(value).replace(/[\r\n\0]+/g, ' ').trim();
+      if (clean) out[name] = clean;
+    }
   }
   return out;
 }
@@ -321,7 +343,7 @@ export async function browserSniff(url, {
     return { ok: false, reason: 'no-websocket', detail: `当前 Node（${process.version}）没有内置 WebSocket，浏览器嗅探需要 Node 22 以上` };
   }
   let page;
-  try { page = assertPublic(url); } catch (error) { return { ok: false, reason: 'bad-url', detail: error.message }; }
+  try { page = await assertPublicResolved(url); } catch (error) { return { ok: false, reason: 'bad-url', detail: error.message }; }
 
   const profile = await mkdtemp(join(tmpdir(), 'video-sniff-'));
   const child = spawnBrowser(browser, profile, headless);

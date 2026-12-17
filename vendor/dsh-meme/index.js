@@ -15,6 +15,8 @@
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { readFileSync, writeFileSync, unlinkSync, mkdirSync, existsSync, rmSync, readdirSync, renameSync, statSync } from 'node:fs'
+import { lookup as dnsLookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import { join, dirname, resolve, sep, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
@@ -61,7 +63,112 @@ const isPrivateV4 = (ip) => {
   if (!m) return false
   const [a, b] = [Number(m[1]), Number(m[2])]
   if (m.some((_, i) => i > 0 && Number(m[i]) > 255)) return false
-  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || a === 127
+  return a === 0 || a === 10 || (a === 100 && b >= 64 && b <= 127) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || a === 127 || a >= 224
+}
+
+const isPrivateIp = (raw) => {
+  const ip = String(raw || '').trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0]
+  if (!ip) return true
+  if (isIP(ip) === 4) return isPrivateV4(ip)
+  if (isIP(ip) === 6) {
+    if (ip === '::' || ip === '::1') return true
+    if (ip.startsWith('::ffff:')) {
+      const mapped = ip.slice(7)
+      if (isIP(mapped) === 4) return isPrivateV4(mapped)
+      const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped)
+      if (hex) {
+        const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16)
+        return isPrivateV4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`)
+      }
+      return true
+    }
+    return /^fe[89ab]/i.test(ip) || /^f[cd]/i.test(ip) || /^ff/i.test(ip)
+  }
+  return false
+}
+
+export function isOwnerPeer(peer) {
+  if (!peer || typeof peer !== 'object') return true
+  const kind = peer.principal && typeof peer.principal.kind === 'string' ? peer.principal.kind : ''
+  return kind === '' || kind === 'owner'
+}
+
+export function resolveInside(root, rel) {
+  if (typeof rel !== 'string' || !rel || rel.includes('\0')) return null
+  const base = resolve(root)
+  const full = resolve(base, rel)
+  if (full === base || !full.startsWith(base + sep)) return null
+  return full
+}
+
+export function assertPublicHttpUrlSync(raw) {
+  let u
+  try { u = new URL(String(raw || '').trim()) } catch { throw new Error('无效的链接') }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('只允许 http(s) 链接')
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new Error('拒绝访问本机或内网地址: ' + host)
+  }
+  if (isIP(host) && isPrivateIp(host)) throw new Error('拒绝访问本机或内网 IP: ' + host)
+  return u
+}
+
+export async function assertPublicHttpUrl(raw) {
+  const u = assertPublicHttpUrlSync(raw)
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (!isIP(host)) {
+    let addrs = []
+    try { addrs = await dnsLookup(host, { all: true }) } catch { addrs = [] }
+    for (const a of addrs) {
+      if (isPrivateIp(a.address)) throw new Error('拒绝访问解析到内网的地址: ' + host)
+    }
+  }
+  return u
+}
+
+async function safePublicFetch(rawUrl, opts = {}, maxRedirects = 5) {
+  let current = (await assertPublicHttpUrl(rawUrl)).href
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const res = await fetch(current, { ...opts, redirect: 'manual' })
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location')
+      if (!loc) return res
+      try { await res.body?.cancel?.() } catch {}
+      if (hop === maxRedirects) throw new Error('重定向次数过多')
+      current = (await assertPublicHttpUrl(new URL(loc, current).href)).href
+      continue
+    }
+    return res
+  }
+  throw new Error('重定向次数过多')
+}
+
+async function readResponseBytesLimited(res, maxBytes, label = '文件') {
+  const declared = Number(res.headers.get('content-length') || 0)
+  if (Number.isFinite(declared) && declared > maxBytes) throw new Error(`${label}大小超限`)
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const buf = Buffer.from(await res.arrayBuffer())
+    if (buf.byteLength > maxBytes) throw new Error(`${label}大小超限`)
+    return buf
+  }
+  const reader = res.body.getReader()
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        try { await reader.cancel() } catch {}
+        throw new Error(`${label}大小超限`)
+      }
+      chunks.push(Buffer.from(value))
+    }
+  } finally {
+    try { reader.releaseLock() } catch {}
+  }
+  return Buffer.concat(chunks, total)
 }
 
 /**
@@ -180,40 +287,64 @@ export function zipStore(files) {
   return Buffer.concat([...parts, ...central, eocd])
 }
 
-/** 解析 ZIP(仅 store/无压缩条目):Buffer → Map<name, Buffer> */
+const ZIP_MAX_ENTRIES = 5000
+const ZIP_MAX_ENTRY_BYTES = 32 * 1024 * 1024
+const ZIP_MAX_TOTAL_BYTES = 256 * 1024 * 1024
+
+/** 解析 ZIP(store/deflate):Buffer → Map<name, Buffer>，带 Zip Bomb 与越界防护 */
 export function unzipStore(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 22) throw new Error('不是有效的 ZIP 文件')
   const out = new Map()
-  // EOCD:从尾部找签名
+  // EOCD:从尾部找签名（最多回溯 65557 字节）
   let eocd = -1
-  for (let i = buf.length - 22; i >= 0; i--) {
+  const minEocd = Math.max(0, buf.length - 65557)
+  for (let i = buf.length - 22; i >= minEocd; i--) {
     if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break }
   }
   if (eocd < 0) throw new Error('不是有效的 ZIP 文件')
   const count = buf.readUInt16LE(eocd + 10)
+  if (count > ZIP_MAX_ENTRIES) throw new Error('ZIP 条目过多(>' + ZIP_MAX_ENTRIES + '),已拒绝')
   let pos = buf.readUInt32LE(eocd + 16)
+  let totalBytes = 0
   for (let n = 0; n < count; n++) {
-    if (buf.readUInt32LE(pos) !== 0x02014b50) throw new Error('ZIP 中央目录损坏')
+    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) throw new Error('ZIP 中央目录损坏')
     const flags = buf.readUInt16LE(pos + 8)
     const method = buf.readUInt16LE(pos + 10)
     const compSize = buf.readUInt32LE(pos + 20)
+    const uncompSize = buf.readUInt32LE(pos + 24)
     const nameLen = buf.readUInt16LE(pos + 28)
     const extraLen = buf.readUInt16LE(pos + 30)
     const commentLen = buf.readUInt16LE(pos + 32)
     const localOffset = buf.readUInt32LE(pos + 42)
+    if (pos + 46 + nameLen + extraLen + commentLen > buf.length) throw new Error('ZIP 中央目录越界')
     const name = buf.toString('utf8', pos + 46, pos + 46 + nameLen)
     if (flags & 1) throw new Error('ZIP 含加密条目,不支持: ' + name)
-    // local header
+    if (uncompSize > ZIP_MAX_ENTRY_BYTES || compSize > ZIP_MAX_ENTRY_BYTES) {
+      throw new Error('ZIP 单条目超过 32MB 上限: ' + name)
+    }
+    if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
+      throw new Error('ZIP 本地文件头损坏: ' + name)
+    }
     const lNameLen = buf.readUInt16LE(localOffset + 26)
     const lExtraLen = buf.readUInt16LE(localOffset + 28)
     const dataStart = localOffset + 30 + lNameLen + lExtraLen
-    // 常规打包工具(WinRAR/7-Zip/系统右键压缩)默认 DEFLATE,此前只认 STORE,
-    // 正常压缩包一进来就抛「ZIP 含压缩条目」,用户只能一张张传(用户反馈)。
-    const data = method === 0
-      ? Buffer.from(buf.subarray(dataStart, dataStart + compSize))
-      : method === 8
-        ? inflateRawSync(buf.subarray(dataStart, dataStart + compSize))
-        : null
-    if (data === null) throw new Error('ZIP 使用了不支持的压缩方式(method ' + method + '): ' + name)
+    if (dataStart > buf.length || dataStart + compSize > buf.length) {
+      throw new Error('ZIP 数据段越界: ' + name)
+    }
+    let data = null
+    if (method === 0) {
+      data = Buffer.from(buf.subarray(dataStart, dataStart + compSize))
+    } else if (method === 8) {
+      try {
+        data = inflateRawSync(buf.subarray(dataStart, dataStart + compSize), { maxOutputLength: ZIP_MAX_ENTRY_BYTES })
+      } catch {
+        throw new Error('ZIP 解压失败或疑似压缩炸弹: ' + name)
+      }
+    } else {
+      throw new Error('ZIP 使用了不支持的压缩方式(method ' + method + '): ' + name)
+    }
+    totalBytes += data.byteLength
+    if (totalBytes > ZIP_MAX_TOTAL_BYTES) throw new Error('ZIP 解压总大小超过 256MB 上限,已拒绝')
     out.set(name, data)
     pos += 46 + nameLen + extraLen + commentLen
   }
@@ -679,7 +810,12 @@ export function apply(ctx, config) {
             return
           }
           try {
-            const file = join(root, stored)
+            const file = resolveInside(root, stored)
+            if (!file) {
+              res.writeHead(404, { 'Content-Type': 'text/plain' })
+              res.end('not found')
+              return
+            }
             const bytes = readFileSync(file)
             const ext = stored.includes('.') ? stored.split('.').pop().toLowerCase() : ''
             res.writeHead(200, {
@@ -832,9 +968,15 @@ export function apply(ctx, config) {
       const first = slash > 0 ? raw.slice(0, slash) : ''
       if (first) {
         const hit = packRows().find((p) => p.id === first)
-        if (hit) return resolve(join(hit.path, raw.slice(slash + 1)))
+        if (hit) {
+          const safe = resolveInside(hit.path, raw.slice(slash + 1))
+          if (safe) return safe
+          throw new Error('图库路径越界')
+        }
       }
-      return memes.resolveStored(raw)
+      const safe = resolveInside(memes.root, raw)
+      if (!safe) throw new Error('图库路径越界')
+      return safe
     },
   }
   const pickShuffled = (rows, n) => {
@@ -1098,15 +1240,14 @@ export function apply(ctx, config) {
             fileName = stored.ref.name || 'meme' + ext
             refName = String(stored.ref.name || '')
           } else {
-            if (!/^https?:\/\//i.test(imageUrl)) return { ok: false, message: 'imageUrl 必须是 http(s) 链接' }
-            const res = await fetch(imageUrl, { signal: AbortSignal.timeout(15000), redirect: 'follow' })
+            const res = await safePublicFetch(imageUrl, { signal: AbortSignal.timeout(15000) })
             if (!res.ok) return { ok: false, message: '下载失败: HTTP ' + res.status }
             const ctype = String(res.headers.get('content-type') || '')
             const m = /image\/(jpeg|png|gif|webp)/.exec(ctype)
             const declared = m ? IMAGE_KEY_MIME[m[1]] : ''
             if (!declared) return { ok: false, message: '该 URL 不是图片(jpg/png/gif/webp)' }
-            buf = Buffer.from(await res.arrayBuffer())
-            if (buf.byteLength === 0 || buf.byteLength > 8 * 1024 * 1024) return { ok: false, message: '图片大小超限(≤8MB)' }
+            buf = await readResponseBytesLimited(res, 8 * 1024 * 1024, '图片')
+            if (buf.byteLength === 0) return { ok: false, message: '图片大小超限(≤8MB)' }
             // 响应头 Content-Type 同样只是声明:字节能嗅出来就以字节为准(issue #36,与附件分支同一处理)
             mime = sniffImageMime(buf) || declared
             ext = extByMime(mime) || '.jpg'
@@ -1527,13 +1668,13 @@ export function apply(ctx, config) {
       errors: job.errors.slice(0, 5), warnings: job.warnings.slice(0, 10),
     })
     const fetchRemoteJson = async (url) => {
-      if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('清单地址必须是 http(s) 链接')
+      await assertPublicHttpUrl(url)
       let lastError = ''
       // 清单也走镜像:国内直连 raw 拉清单同样会失败(清单下载是订阅/预览的第一步)
       for (const u of assetMirrors(url)) {
         let res
         try {
-          res = await fetch(u, { signal: AbortSignal.timeout(15000), redirect: 'follow' })
+          res = await safePublicFetch(u, { signal: AbortSignal.timeout(15000) })
         } catch (error) {
           lastError = shortFetchError(error)
           continue
@@ -1544,13 +1685,13 @@ export function apply(ctx, config) {
         }
         let text
         try {
-          text = await res.text()
+          const rawBytes = await readResponseBytesLimited(res, REMOTE_MANIFEST_MAX, '清单')
+          text = rawBytes.toString('utf8')
         } catch (error) {
+          if (error instanceof Error && /大小超限/.test(error.message)) throw new Error('清单超过 2MB,拒绝处理')
           lastError = shortFetchError(error)
           continue
         }
-        // 内容层面的错误不换镜像:JSON 坏了换哪个镜像都一样
-        if (text.length > REMOTE_MANIFEST_MAX) throw new Error('清单超过 2MB,拒绝处理')
         try {
           return JSON.parse(text)
         } catch {
@@ -1565,7 +1706,7 @@ export function apply(ctx, config) {
      * —— 客户端靠它画进度条(以前用 arrayBuffer 一把梭,安装期间界面上只有一句文字)。
      */
     const fetchRemoteArchive = async (url, expectedSha256, onProgress) => {
-      if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('ZIP 地址必须是 http(s) 链接')
+      await assertPublicHttpUrl(url)
       const expected = String(expectedSha256 || '').trim().toLowerCase()
       if (expected && !/^[0-9a-f]{64}$/.test(expected)) throw new Error('SHA-256 格式无效')
       let lastError = ''
@@ -1575,7 +1716,7 @@ export function apply(ctx, config) {
         let res
         try {
           // 大包给足 3 分钟(上限 100MB,慢链路也够)
-          res = await fetch(u, { signal: AbortSignal.timeout(180000), redirect: 'follow' })
+          res = await safePublicFetch(u, { signal: AbortSignal.timeout(180000) })
         } catch (error) {
           lastError = shortFetchError(error)
           lastWasShaMismatch = false
@@ -1625,16 +1766,17 @@ export function apply(ctx, config) {
     }
     /** 单张远端图片下载:按镜像候选重试。图库动辄几十上百张图,直链被墙时不能每张都等超时。 */
     const fetchRemoteImage = async (url) => {
+      await assertPublicHttpUrl(url)
       let lastError = ''
       for (const u of assetMirrors(url)) {
         try {
-          const res = await fetch(u, { signal: AbortSignal.timeout(20000), redirect: 'follow' })
+          const res = await safePublicFetch(u, { signal: AbortSignal.timeout(20000) })
           if (!res.ok) {
             lastError = 'HTTP ' + res.status
             continue
           }
-          const buf = Buffer.from(await res.arrayBuffer())
-          if (buf.byteLength === 0 || buf.byteLength > REMOTE_IMAGE_MAX) throw new Error('图片大小超限(≤8MB)')
+          const buf = await readResponseBytesLimited(res, REMOTE_IMAGE_MAX, '图片')
+          if (buf.byteLength === 0) throw new Error('图片大小超限(≤8MB)')
           return buf
         } catch (error) {
           if (error instanceof Error && /大小超限/.test(error.message)) throw error
@@ -1742,7 +1884,15 @@ export function apply(ctx, config) {
           writeFileSync(full, bytes)
         }
         const verifyDb = new DatabaseSync(join(stageAbs, 'index.db'), { readOnly: true })
-        try { verifyDb.prepare('SELECT COUNT(*) AS n FROM memes').get() } finally { verifyDb.close() }
+        try {
+          const rows = verifyDb.prepare('SELECT path FROM memes').all()
+          for (const row of rows) {
+            const relPath = String(row && row.path || '')
+            if (!resolveInside(stageAbs, relPath)) {
+              throw new Error('index.db 包含越界路径,已拒绝导入: ' + relPath.slice(0, 80))
+            }
+          }
+        } finally { verifyDb.close() }
         // 导入的图库常带站点级大标签(出现在几乎每条 keywords 里),对检索零信息量,
         // 还会让搜那些词命中全库(issue #30 附带的建议)。纯增强,失败不影响导入。
         try {
@@ -1976,16 +2126,20 @@ export function apply(ctx, config) {
     const readBody = (req, maxBytes = 32 * 1024 * 1024) => new Promise((resolve, reject) => {
       const chunks = []
       let total = 0
+      let settled = false
       req.on('data', (c) => {
+        if (settled) return
         total += c.length
         if (total > maxBytes) {
+          settled = true
+          try { req.destroy() } catch {}
           reject(new Error('请求体过大(>32MB)'))
           return
         }
         chunks.push(c)
       })
-      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
-      req.on('error', reject)
+      req.on('end', () => { if (!settled) { settled = true; resolve(Buffer.concat(chunks).toString('utf8')) } })
+      req.on('error', (err) => { if (!settled) { settled = true; reject(err) } })
     })
     const json = (res, obj, status = 200) => {
       const body = JSON.stringify(obj)
@@ -1995,7 +2149,11 @@ export function apply(ctx, config) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: '/dsh-memes-api',
-      async handler(req, res) {
+      async handler(req, res, peer) {
+        if (!isOwnerPeer(peer)) {
+          json(res, { ok: false, error: '仅允许本机所有者访问' }, 403)
+          return
+        }
         if (denyNonLoopback(req, res, allowLanAccess())) return
         if (req.method === 'GET') {
           const u = new URL(req.url || '/', 'http://localhost')
@@ -2078,15 +2236,22 @@ export function apply(ctx, config) {
           })
           return
         }
-        // 状态变更请求:校验 Origin 与 Host 同源,防浏览器跨站触发(CSRF)。
-        // 缺失 Origin 的本地脚本/curl 请求放行(兼容),不同源一律 403。
+        // 状态变更请求:校验 Sec-Fetch-Site 与 Origin 同源,防浏览器跨站触发(CSRF)。
+        if (String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site') {
+          json(res, { ok: false, error: '跨站请求被拒绝' }, 403)
+          return
+        }
         const origin = req.headers.origin
         if (origin) {
           let sameOrigin = false
-          try {
-            const o = new URL(origin)
-            sameOrigin = o.host === String(req.headers.host || '')
-          } catch { sameOrigin = false }
+          if (origin === 'null' || /^(file|app|dsh):/i.test(origin)) {
+            sameOrigin = req.headers['x-companion-client'] === '1'
+          } else {
+            try {
+              const o = new URL(origin)
+              sameOrigin = o.host === String(req.headers.host || '')
+            } catch { sameOrigin = false }
+          }
           if (!sameOrigin) {
             json(res, { ok: false, error: '跨站请求被拒绝' }, 403)
             return
@@ -2137,9 +2302,14 @@ export function apply(ctx, config) {
             const caption = String(body.caption || '').trim().slice(0, 200)
             const keywords = String(body.keywords || '').trim().slice(0, 200)
             if (!tag || !validTagRe.test(tag)) throw new Error('tag 只能是小写字母/数字/-/_')
-            const ext = fileName.includes('.') ? '.' + fileName.split('.').pop().toLowerCase() : ''
-            if (!IMAGE_EXTS.includes(ext)) throw new Error('仅支持 jpg/png/gif/webp')
+            const declaredExt = fileName.includes('.') ? '.' + fileName.split('.').pop().toLowerCase() : ''
+            if (!IMAGE_EXTS.includes(declaredExt)) throw new Error('仅支持 jpg/png/gif/webp')
             if (!data) throw new Error('缺少图片数据')
+            const buf = Buffer.from(data, 'base64')
+            if (buf.byteLength === 0 || buf.byteLength > 8 * 1024 * 1024) throw new Error('图片大小超限(≤8MB)')
+            const sniffed = sniffImageMime(buf)
+            if (!sniffed) throw new Error('文件内容不是合法图片(jpg/png/gif/webp)')
+            const ext = extByMime(sniffed) || declaredExt
             // 落点:当前图库在插件包内(升级会被清空)时改写「我的收藏」,原始字节
             // 原样落盘——动图 GIF 从这里上传可保动画,聊天附件通道才会压成单帧。
             const targetRoot = writeTarget()
@@ -2147,7 +2317,7 @@ export function apply(ctx, config) {
             const name = Date.now() + '_' + Math.floor(Math.random() * 1000) + ext
             const rel = 'memes/' + tag + '/' + name
             mkdirSync(join(targetRoot, 'memes', tag), { recursive: true })
-            writeFileSync(join(targetRoot, rel), Buffer.from(data, 'base64'))
+            writeFileSync(join(targetRoot, rel), buf)
             if (redirected) {
               const w = openIndexWriter(targetRoot)
               try {
@@ -2226,9 +2396,11 @@ export function apply(ctx, config) {
           } else if (op === 'delete') {
             const path = String(body.path || '')
             if (!memes.list().memes.some((m) => m.path === path)) throw new Error('未知路径: ' + path)
+            const targetFile = resolveInside(memes.root, path)
+            if (!targetFile) throw new Error('非法路径')
             adminDb.prepare('DELETE FROM memes WHERE path = ?').run(path)
             memes.refresh()
-            try { unlinkSync(join(memes.root, path)) } catch { /* 文件已不存在 */ }
+            try { unlinkSync(targetFile) } catch { /* 文件已不存在 */ }
             json(res, { ok: true })
           } else if (op === 'deleteTag') {
             const tag = String(body.tag || '').trim().toLowerCase()
@@ -2393,6 +2565,7 @@ export function apply(ctx, config) {
                 value = key
               } else if (/^https?:\/\//i.test(rawValue)) {
                 if (rawValue.length > 500) throw new Error('目录地址过长(不超过 500 字符)')
+                assertPublicHttpUrlSync(rawValue)
                 value = rawValue
               } else {
                 throw new Error('目录源只能是「官方源/镜像源」预设,或 http(s) 链接')
@@ -2529,7 +2702,12 @@ export function apply(ctx, config) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: '/dsh-memes-export',
-      handler(req, res) {
+      handler(req, res, peer) {
+        if (!isOwnerPeer(peer)) {
+          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' })
+          res.end('forbidden')
+          return
+        }
         if (denyNonLoopback(req, res, allowLanAccess())) return
         if (req.method !== 'GET') {
           res.writeHead(405, { allow: 'GET' })
@@ -2559,8 +2737,8 @@ export function apply(ctx, config) {
             files.push({ name: 'manifest.json', data: readFileSync(join(root, 'manifest.json')) })
           }
           for (const rel of paths) {
-            const full = join(root, rel)
-            if (existsSync(full)) files.push({ name: rel, data: readFileSync(full) })
+            const full = resolveInside(root, rel)
+            if (full && existsSync(full)) files.push({ name: rel, data: readFileSync(full) })
           }
           const zip = zipStore(files)
           const stamp = new Date().toISOString().slice(0, 10)
@@ -2581,7 +2759,12 @@ export function apply(ctx, config) {
     ctx.effect(() => webServer.register({
       kind: 'exact',
       path: '/memes-panel',
-      handler(req, res) {
+      handler(req, res, peer) {
+        if (!isOwnerPeer(peer)) {
+          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' })
+          res.end('forbidden')
+          return
+        }
         if (denyNonLoopback(req, res, allowLanAccess())) return
         try {
           const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'panel.html'))

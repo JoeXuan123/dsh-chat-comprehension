@@ -54,211 +54,381 @@ window.__ModuleLoader__.load({
       body: JSON.stringify(body || {}),
     })
 
+    const THEME_PRESETS = {
+      'cyber-mint': {
+        id: 'cyber-mint', name: '青绿浅色（默认）', desc: '浅色背景 · 青绿与品红强调色',
+        dark: false, swatch: 'linear-gradient(135deg, #00d2ff, #26f0b0 52%, #ff4fd8)',
+        defaults: { opacity: 0.72, blur: 22, saturate: 165, gloss: 0.68, radius: 22, glow: 0.55, fontSize: 13.5 },
+      },
+      'sky-glass': {
+        id: 'sky-glass', name: '天蓝浅色', desc: '浅色背景 · 蓝青渐变强调色',
+        dark: false, swatch: 'linear-gradient(135deg, #38bdf8, #34d399 55%, #818cf8)',
+        defaults: { opacity: 0.76, blur: 24, saturate: 175, gloss: 0.75, radius: 24, glow: 0.42, fontSize: 13.5 },
+      },
+      'sakura-breeze': {
+        id: 'sakura-breeze', name: '粉紫浅色', desc: '浅色背景 · 粉紫与青色强调色',
+        dark: false, swatch: 'linear-gradient(135deg, #ff58b8, #a78bfa 50%, #22d3ee)',
+        defaults: { opacity: 0.74, blur: 22, saturate: 170, gloss: 0.70, radius: 22, glow: 0.58, fontSize: 13.5 },
+      },
+      'neon-night': {
+        id: 'neon-night', name: '深色夜空', desc: '深色背景 · 青绿与品红高亮',
+        dark: true, swatch: 'linear-gradient(135deg, #0f172a, #00e5ff 52%, #ff3ed1)',
+        defaults: { opacity: 0.58, blur: 24, saturate: 185, gloss: 0.55, radius: 22, glow: 0.72, fontSize: 13.5 },
+      },
+    }
+    const DEFAULT_THEME = { preset: 'cyber-mint', ...THEME_PRESETS['cyber-mint'].defaults }
+
+    function themeStyleVars(t) {
+      const cfg = { ...DEFAULT_THEME, ...(t || {}) }
+      const op = Math.max(0.25, Math.min(0.96, Number(cfg.opacity) || 0.72))
+      const blur = Math.max(0, Math.min(40, Number(cfg.blur) ?? 22))
+      const sat = Math.max(100, Math.min(240, Number(cfg.saturate) || 165))
+      const gloss = Math.max(0, Math.min(1, Number(cfg.gloss) ?? 0.65))
+      const rad = Math.max(10, Math.min(32, Number(cfg.radius) || 22))
+      const glow = Math.max(0, Math.min(1, Number(cfg.glow) ?? 0.55))
+      const fs = Math.max(12, Math.min(16, Number(cfg.fontSize) || 13.5))
+      return {
+        '--lg-opacity': String(op),
+        '--lg-sunken-opacity': String(Math.max(0.18, Math.min(0.88, op * 0.72))),
+        '--lg-blur': blur + 'px',
+        '--lg-saturate': sat + '%',
+        '--lg-gloss': String(gloss),
+        '--lg-radius': rad + 'px',
+        '--lg-radius-xl': Math.min(36, rad + 6) + 'px',
+        '--lg-radius-md': Math.max(10, Math.round(rad * 0.64)) + 'px',
+        '--lg-radius-sm': Math.max(8, Math.round(rad * 0.5)) + 'px',
+        '--lg-glow': String(glow),
+        '--lg-font': fs + 'px',
+      }
+    }
+
     const CSS = `
       .dc-root {
-        --cy-bg: #07070f; --cy-bg-2: #0b0c1a; --cy-panel: rgba(16, 18, 36, .78); --cy-panel-solid: #11132a; --cy-sunken: rgba(5, 6, 16, .72);
-        --cy-line: rgba(0, 240, 255, .16); --cy-line-strong: rgba(0, 240, 255, .42);
-        --cy-text: #e8f6ff; --cy-dim: #a3acd2; --cy-faint: #8790b8;
-        --cy-cyan: #00f0ff; --cy-cyan-soft: rgba(0, 240, 255, .12); --cy-magenta: #ff2bd6; --cy-magenta-soft: rgba(255, 43, 214, .14);
-        --cy-yellow: #f8e45c; --cy-green: #39ffa0; --cy-red: #ff4d6d;
-        --cy-glow: 0 0 0 1px rgba(0, 240, 255, .35), 0 0 18px rgba(0, 240, 255, .28);
+        --lg-opacity: 0.72; --lg-sunken-opacity: 0.52; --lg-blur: 22px; --lg-saturate: 165%;
+        --lg-gloss: 0.68; --lg-radius: 22px; --lg-radius-xl: 28px; --lg-radius-md: 14px; --lg-radius-sm: 11px;
+        --lg-glow: 0.55; --lg-font: 13.5px;
+        --cy-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
         --cy-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-        /* Apple 风：大圆角 + 连续曲率（支持 corner-shape 的浏览器里是 squircle） */
-        --r-xl: 30px; --r-lg: 22px; --r-md: 14px; --r-sm: 11px;
-        color-scheme: dark; height: 100%; overflow: auto; color: var(--cy-text);
-        background:
-          radial-gradient(900px 520px at 8% -10%, rgba(255, 43, 214, .16), transparent 60%),
-          radial-gradient(800px 600px at 105% 10%, rgba(0, 240, 255, .14), transparent 55%),
-          linear-gradient(rgba(0, 240, 255, .035) 1px, transparent 1px) 0 0 / 100% 32px,
-          linear-gradient(90deg, rgba(0, 240, 255, .035) 1px, transparent 1px) 0 0 / 32px 100%,
-          var(--cy-bg);
-        scrollbar-color: rgba(0, 240, 255, .35) transparent; scrollbar-width: thin; }
-      @supports (corner-shape: superellipse(2)) {
-        .dc-root, .dc-root *, .dc-root *::before, .dc-root *::after, .dc-toast { corner-shape: superellipse(1.8); }
-        .dc-root .dc-chip, .dc-root .dc-badge, .dc-root .dc-toggle, .dc-root .dc-toggle i, .dc-root .dc-dot, .dc-root .dc-state-dot { corner-shape: round; }
+        /* 默认：薄荷赛博（鲜艳赛博朋克 + 小清新 + 苹果液态玻璃） */
+        --cy-bg: #eef9ff;
+        --cy-panel-rgb: 255, 255, 255;
+        --cy-sunken-rgb: 242, 250, 255;
+        --cy-panel-solid: #ffffff;
+        --cy-panel: rgba(var(--cy-panel-rgb), var(--lg-opacity));
+        --cy-sunken: rgba(var(--cy-sunken-rgb), var(--lg-sunken-opacity));
+        --cy-line: rgba(15, 23, 42, .09);
+        --cy-line-strong: rgba(0, 180, 235, .42);
+        --cy-text: #0f172a; --cy-dim: #334155; --cy-faint: #64748b;
+        --cy-cyan: #00a8e8; --cy-cyan-soft: rgba(0, 196, 255, .14);
+        --cy-magenta: #ec38bc; --cy-magenta-soft: rgba(236, 56, 188, .12);
+        --cy-mint: #0ec98a; --cy-yellow: #b45309; --cy-green: #059669; --cy-red: #e11d48;
+        --cy-pre-bg: rgba(15, 23, 42, .88); --cy-pre-fg: #a5f3fc;
+        --cy-hero-bg: linear-gradient(135deg, rgba(0, 210, 255, .20), rgba(38, 240, 176, .18) 46%, rgba(255, 79, 216, .16));
+        --cy-btn-primary: linear-gradient(135deg, #00c6ff 0%, #26d9b3 46%, #ec4899 100%);
+        --cy-btn-primary-fg: #ffffff;
+        --cy-canvas:
+          radial-gradient(760px 520px at 8% -6%, rgba(0, 212, 255, .32), transparent 62%),
+          radial-gradient(680px 540px at 96% 4%, rgba(255, 79, 216, .24), transparent 58%),
+          radial-gradient(720px 560px at 52% 96%, rgba(32, 236, 174, .28), transparent 60%),
+          linear-gradient(155deg, #edfaff 0%, #f5f2ff 50%, #ecfff7 100%);
+        color-scheme: light; height: 100%; overflow: auto; color: var(--cy-text);
+        font-family: var(--cy-sans); font-size: var(--lg-font);
+        -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+        background: var(--cy-canvas);
+        scrollbar-color: rgba(0, 168, 232, .35) transparent; scrollbar-width: thin;
       }
-      .dc-root :focus-visible { outline: 2px solid var(--cy-cyan); outline-offset: 2px; box-shadow: 0 0 14px rgba(0, 240, 255, .45); }
-      .dc-root ::selection { background: rgba(255, 43, 214, .35); color: #fff; }
-      .dc-page { max-width: 1120px; margin: 0 auto; padding: 28px 30px 76px; }
+      .dc-root[data-theme="sky-glass"] {
+        --cy-cyan: #0284c7; --cy-magenta: #6366f1; --cy-mint: #10b981;
+        --cy-btn-primary: linear-gradient(135deg, #0ea5e9 0%, #2dd4bf 55%, #6366f1 100%);
+        --cy-hero-bg: linear-gradient(135deg, rgba(14, 165, 233, .18), rgba(52, 211, 153, .14) 55%, rgba(129, 140, 248, .16));
+        --cy-canvas:
+          radial-gradient(820px 540px at 12% -8%, rgba(56, 189, 248, .30), transparent 60%),
+          radial-gradient(720px 520px at 92% 10%, rgba(129, 140, 248, .22), transparent 58%),
+          radial-gradient(680px 500px at 45% 98%, rgba(52, 211, 153, .22), transparent 60%),
+          linear-gradient(160deg, #f0f9ff 0%, #f5f7ff 52%, #effef8 100%);
+      }
+      .dc-root[data-theme="sakura-breeze"] {
+        --cy-cyan: #0891b2; --cy-magenta: #ec4899; --cy-mint: #14b8a6;
+        --cy-line-strong: rgba(236, 72, 153, .38);
+        --cy-btn-primary: linear-gradient(135deg, #ff5db1 0%, #a855f7 52%, #06b6d4 100%);
+        --cy-hero-bg: linear-gradient(135deg, rgba(255, 93, 177, .20), rgba(168, 85, 247, .15) 50%, rgba(34, 211, 238, .18));
+        --cy-canvas:
+          radial-gradient(760px 540px at 10% -6%, rgba(255, 112, 188, .30), transparent 60%),
+          radial-gradient(720px 540px at 94% 6%, rgba(34, 211, 238, .26), transparent 58%),
+          radial-gradient(720px 540px at 50% 98%, rgba(192, 132, 252, .24), transparent 60%),
+          linear-gradient(155deg, #fff3fa 0%, #f6f1ff 50%, #edfdff 100%);
+      }
+      .dc-root[data-theme="neon-night"] {
+        color-scheme: dark;
+        --cy-bg: #0b1024;
+        --cy-panel-rgb: 20, 27, 54;
+        --cy-sunken-rgb: 12, 17, 38;
+        --cy-panel-solid: #161d3a;
+        --cy-line: rgba(255, 255, 255, .14);
+        --cy-line-strong: rgba(0, 229, 255, .48);
+        --cy-text: #f1f7ff; --cy-dim: #b6c5e8; --cy-faint: #8b9cc4;
+        --cy-cyan: #22e8ff; --cy-cyan-soft: rgba(34, 232, 255, .16);
+        --cy-magenta: #ff52d9; --cy-magenta-soft: rgba(255, 82, 217, .18);
+        --cy-mint: #34f5c5; --cy-yellow: #fde047; --cy-green: #34f5c5; --cy-red: #fb7185;
+        --cy-pre-bg: rgba(6, 10, 24, .78); --cy-pre-fg: #a5f3fc;
+        --cy-btn-primary: linear-gradient(135deg, #00e5ff 0%, #34f5c5 48%, #ff4fd8 100%);
+        --cy-btn-primary-fg: #071022;
+        --cy-hero-bg: linear-gradient(135deg, rgba(0, 229, 255, .20), rgba(52, 245, 197, .14) 50%, rgba(255, 79, 216, .20));
+        --cy-canvas:
+          radial-gradient(820px 540px at 8% -10%, rgba(0, 229, 255, .26), transparent 60%),
+          radial-gradient(760px 540px at 96% 8%, rgba(255, 79, 216, .24), transparent 58%),
+          radial-gradient(740px 540px at 48% 102%, rgba(52, 245, 197, .20), transparent 60%),
+          linear-gradient(160deg, #0a1024 0%, #121233 52%, #0a1929 100%);
+      }
 
-      .dc-hero { position: relative; overflow: hidden; border-radius: var(--r-xl); padding: 28px 30px 26px; color: var(--cy-text);
-        background:
-          linear-gradient(135deg, rgba(255, 43, 214, .20), rgba(0, 240, 255, .10) 55%, rgba(7, 7, 15, 0) 80%),
-          repeating-linear-gradient(0deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 4px),
-          var(--cy-panel-solid);
-        border: 1px solid var(--cy-line-strong);
-        box-shadow: 0 0 0 1px rgba(255, 43, 214, .18) inset, 0 30px 60px -30px rgba(255, 43, 214, .45), 0 0 40px -10px rgba(0, 240, 255, .30); }
-      .dc-hero::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; pointer-events: none;
-        background: linear-gradient(90deg, transparent, var(--cy-cyan) 20%, var(--cy-magenta) 70%, transparent); opacity: .9; }
-      .dc-hero::after { content: ""; position: absolute; right: -120px; top: -160px; width: 420px; height: 420px; border-radius: 50%; pointer-events: none;
-        background: radial-gradient(circle, rgba(0, 240, 255, .22), rgba(0, 240, 255, 0) 62%); }
-      .dc-hero-top { display: flex; align-items: center; gap: 16px; position: relative; z-index: 1; }
-      .dc-avatar { width: 60px; height: 60px; border-radius: 20px; display: grid; place-items: center; color: var(--cy-cyan); flex: 0 0 auto;
-        background: rgba(0, 240, 255, .08); border: 1px solid var(--cy-line-strong); box-shadow: var(--cy-glow); }
-      .dc-hero h1 { margin: 0; font-family: var(--cy-mono); font-size: 23px; font-weight: 700; letter-spacing: .6px; overflow-wrap: anywhere;
-        color: #fff; text-shadow: 0 0 12px rgba(0, 240, 255, .55), 2px 0 0 rgba(255, 43, 214, .55); }
-      .dc-hero p { margin: 6px 0 0; font-size: 12.5px; color: var(--cy-dim); letter-spacing: .3px; }
-      .dc-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; position: relative; z-index: 1; }
-      .dc-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; font-size: 11.5px;
-        background: rgba(5, 6, 16, .55); border: 1px solid var(--cy-line); color: var(--cy-text); backdrop-filter: blur(8px); }
-      .dc-chip b { font-weight: 600; font-family: var(--cy-mono); color: var(--cy-cyan); }
-      .dc-dot { width: 7px; height: 7px; border-radius: 50%; background: #4a5078; }
-      .dc-dot.ok { background: var(--cy-green); box-shadow: 0 0 8px var(--cy-green); }
-      .dc-dot.warn { background: var(--cy-yellow); box-shadow: 0 0 8px var(--cy-yellow); }
-      .dc-hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; position: relative; z-index: 1; }
+      .dc-root :focus-visible { outline: 2px solid var(--cy-cyan); outline-offset: 2px; }
+      .dc-root ::selection { background: rgba(0, 200, 255, .25); }
+      .dc-page { max-width: 1120px; margin: 0 auto; padding: 22px 26px 72px; }
 
-      .dc-tabs { display: flex; gap: 4px; margin: 22px 0 18px; padding: 5px; border-radius: 18px; width: fit-content; max-width: 100%;
+      /* Apple Liquid Glass 核心容器质感：折射高光边 + 饱和度增强毛玻璃 + 柔彩赛博光晕 */
+      .dc-glass, .dc-card, .dc-hero, .dc-tabs {
+        backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+        -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+      }
+      .dc-hero { position: relative; overflow: hidden; border-radius: var(--lg-radius-xl); padding: 22px 26px 20px; color: var(--cy-text);
+        background: var(--cy-hero-bg), var(--cy-panel);
+        border: 1px solid rgba(255, 255, 255, calc(.35 + var(--lg-gloss) * .45));
+        box-shadow:
+          inset 0 1.5px 0 rgba(255, 255, 255, calc(var(--lg-gloss) * .9)),
+          inset 0 -1px 0 rgba(255, 255, 255, calc(var(--lg-gloss) * .25)),
+          0 20px 44px -24px rgba(15, 23, 42, .22),
+          0 0 calc(36px * var(--lg-glow)) -10px rgba(0, 208, 255, calc(.48 * var(--lg-glow))); }
+      .dc-hero::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2.5px; pointer-events: none;
+        background: linear-gradient(90deg, rgba(0, 212, 255, .9), rgba(38, 240, 176, .9) 48%, rgba(255, 79, 216, .9)); opacity: calc(.4 + var(--lg-glow) * .6); }
+      .dc-hero-top { display: flex; align-items: center; gap: 14px; position: relative; z-index: 1; }
+      .dc-avatar { width: 52px; height: 52px; border-radius: 17px; display: grid; place-items: center; color: #fff; flex: 0 0 auto;
+        background: var(--cy-btn-primary);
+        box-shadow: inset 0 1px 1px rgba(255, 255, 255, .65), 0 10px 24px -8px rgba(0, 198, 255, calc(.55 * var(--lg-glow) + .2)); }
+      .dc-hero h1 { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -0.02em; color: var(--cy-text); }
+      .dc-hero p { margin: 4px 0 0; font-size: 12.5px; color: var(--cy-dim); }
+      .dc-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; position: relative; z-index: 1; }
+      .dc-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 11.5px;
+        background: var(--cy-sunken); border: 1px solid rgba(255, 255, 255, calc(.25 + var(--lg-gloss) * .35));
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, calc(var(--lg-gloss) * .6)); color: var(--cy-text); }
+      .dc-chip b { font-weight: 600; color: var(--cy-cyan); }
+      .dc-dot { width: 7px; height: 7px; border-radius: 50%; background: #94a3b8; }
+      .dc-dot.ok { background: var(--cy-mint); box-shadow: 0 0 8px rgba(16, 217, 152, .7); }
+      .dc-dot.warn { background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, .6); }
+      .dc-hero-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; position: relative; z-index: 1; }
+
+      .dc-tabs { display: flex; gap: 4px; margin: 18px 0 16px; padding: 5px; border-radius: 999px; width: fit-content; max-width: 100%;
         box-sizing: border-box; overflow-x: auto; scrollbar-width: none;
-        background: rgba(10, 11, 24, .82); border: 1px solid var(--cy-line); backdrop-filter: blur(12px); }
+        background: var(--cy-panel); border: 1px solid rgba(255, 255, 255, calc(.3 + var(--lg-gloss) * .45));
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, calc(var(--lg-gloss) * .75)), 0 10px 26px -16px rgba(15, 23, 42, .20); }
       .dc-tabs::-webkit-scrollbar { display: none; }
-      .dc-tab { flex: 0 0 auto; white-space: nowrap; border: 1px solid transparent; background: transparent; color: var(--cy-dim); font: inherit; font-size: 12.5px;
-        padding: 8px 15px; border-radius: 13px; cursor: pointer; letter-spacing: .3px; transition: color .15s, background .15s, border-color .15s; }
-      .dc-tab:hover { color: var(--cy-text); background: rgba(0, 240, 255, .06); }
-      .dc-tab[aria-selected=true] { color: var(--cy-cyan); font-weight: 600; background: rgba(0, 240, 255, .10); border-color: var(--cy-line-strong);
-        box-shadow: 0 0 16px -4px rgba(0, 240, 255, .6), inset 0 -2px 0 var(--cy-magenta); }
+      .dc-tab { flex: 0 0 auto; white-space: nowrap; border: 1px solid transparent; background: transparent; color: var(--cy-dim); font: inherit; font-size: 12.5px; font-weight: 500;
+        padding: 7px 15px; border-radius: 999px; cursor: pointer; transition: color .16s, background .16s, box-shadow .16s, transform .12s; }
+      .dc-tab:hover { color: var(--cy-text); background: var(--cy-cyan-soft); }
+      .dc-tab[aria-selected=true] { color: var(--cy-btn-primary-fg); font-weight: 600;
+        background: var(--cy-btn-primary);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 6px 18px -6px rgba(0, 198, 255, calc(.65 * var(--lg-glow) + .2)); }
 
-      .dc-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+      .dc-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
       .dc-grid.two { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
-      .dc-card { position: relative; min-width: 0; background: var(--cy-panel); border: 1px solid var(--cy-line);
-        border-radius: var(--r-lg); padding: 20px 20px 18px; backdrop-filter: blur(14px);
-        box-shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 18px 40px -28px rgba(0, 0, 0, .9); transition: border-color .2s, box-shadow .2s; }
-      .dc-card:hover { border-color: rgba(0, 240, 255, .28); box-shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 18px 40px -28px rgba(0, 0, 0, .9), 0 0 24px -12px rgba(0, 240, 255, .5); }
-      .dc-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
-      .dc-card-title { font-size: 13.5px; font-weight: 650; letter-spacing: .4px; color: #fff; }
-      .dc-card-title:not(:empty)::before { content: "//"; margin-right: 7px; font-family: var(--cy-mono); color: var(--cy-magenta); font-weight: 700; }
-      .dc-card-sub { margin-top: 4px; font-size: 11.5px; color: var(--cy-faint); line-height: 1.55; }
-      .dc-metric { font-family: var(--cy-mono); font-size: 30px; font-weight: 700; letter-spacing: .5px; line-height: 1.1; overflow-wrap: anywhere;
-        color: var(--cy-cyan); text-shadow: 0 0 16px rgba(0, 240, 255, .55); }
-      .dc-metric[data-loading] { color: var(--cy-faint); text-shadow: none; }
-      .dc-metric small { font-family: inherit; font-size: 12px; font-weight: 500; color: var(--cy-magenta); text-shadow: none; margin-left: 5px; }
-      .dc-metric-label { margin-top: 8px; font-size: 11.5px; color: var(--cy-dim); letter-spacing: .3px; }
-      .dc-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .dc-card { position: relative; min-width: 0; overflow: hidden;
+        background: var(--cy-panel);
+        border: 1px solid rgba(255, 255, 255, calc(.32 + var(--lg-gloss) * .48));
+        border-radius: var(--lg-radius); padding: 18px 20px;
+        box-shadow:
+          inset 0 1.5px 0 rgba(255, 255, 255, calc(var(--lg-gloss) * .88)),
+          inset 0 -1px 0 rgba(255, 255, 255, calc(var(--lg-gloss) * .22)),
+          0 14px 34px -20px rgba(15, 23, 42, .18),
+          0 0 calc(22px * var(--lg-glow)) -12px rgba(0, 200, 255, calc(.45 * var(--lg-glow)));
+        transition: border-color .2s, box-shadow .2s, transform .18s; }
+      .dc-card::before { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+        background: linear-gradient(155deg, rgba(255, 255, 255, calc(var(--lg-gloss) * .32)) 0%, rgba(255, 255, 255, 0) 42%); }
+      .dc-card:hover { border-color: var(--cy-line-strong);
+        box-shadow:
+          inset 0 1.5px 0 rgba(255, 255, 255, calc(var(--lg-gloss) * .95)),
+          0 18px 40px -22px rgba(15, 23, 42, .22),
+          0 0 calc(30px * var(--lg-glow)) -10px rgba(0, 208, 255, calc(.65 * var(--lg-glow))); }
+      .dc-card > * { position: relative; z-index: 1; }
+      .dc-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 13px; flex-wrap: wrap; }
+      .dc-card-title { font-size: 14.5px; font-weight: 650; letter-spacing: -0.01em; color: var(--cy-text); }
+      .dc-card-sub { margin-top: 3px; font-size: 12px; color: var(--cy-faint); line-height: 1.55; }
+      .dc-metric { font-size: 30px; font-weight: 750; letter-spacing: -0.03em; line-height: 1.1; overflow-wrap: anywhere;
+        background: var(--cy-btn-primary); -webkit-background-clip: text; background-clip: text; color: transparent; }
+      .dc-metric[data-loading] { background: none; color: var(--cy-faint); }
+      .dc-metric small { font-size: 13px; font-weight: 600; color: var(--cy-magenta); -webkit-text-fill-color: var(--cy-magenta); margin-left: 4px; }
+      .dc-metric-label { margin-top: 7px; font-size: 12px; color: var(--cy-dim); }
+      .dc-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
       .dc-spread { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
-      .dc-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--cy-line-strong);
-        background: rgba(0, 240, 255, .05); color: var(--cy-text); font: inherit; font-size: 12px; letter-spacing: .3px;
-        padding: 8px 14px; border-radius: var(--r-md); cursor: pointer; white-space: nowrap;
+      .dc-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        border: 1px solid var(--cy-line);
+        background: var(--cy-sunken); color: var(--cy-text); font: inherit; font-size: 12.5px; font-weight: 550;
+        padding: 8px 14px; border-radius: var(--lg-radius-md); cursor: pointer; white-space: nowrap;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, calc(var(--lg-gloss) * .6));
         transition: background .15s, box-shadow .15s, transform .12s, border-color .15s; }
-      .dc-btn:hover:not([disabled]) { background: rgba(0, 240, 255, .12); box-shadow: 0 0 16px -4px rgba(0, 240, 255, .7); }
+      .dc-btn:hover:not([disabled]) { border-color: var(--cy-line-strong); background: var(--cy-cyan-soft);
+        box-shadow: 0 6px 16px -8px rgba(0, 198, 255, calc(.55 * var(--lg-glow) + .15)); }
       .dc-btn:active:not([disabled]) { transform: scale(.97); }
-      .dc-btn[data-kind=primary] { color: #04050c; font-weight: 650; border-color: transparent;
-        background: linear-gradient(135deg, #00f0ff, #4fc3ff 55%, #b48cff); box-shadow: 0 0 18px -6px rgba(0, 240, 255, .9); }
-      .dc-btn[data-kind=primary]:hover:not([disabled]) { background: linear-gradient(135deg, #5cf6ff, #7fd3ff 55%, #c9a8ff); box-shadow: 0 0 22px -4px rgba(0, 240, 255, 1); }
-      .dc-btn[data-kind=ghost] { background: transparent; border-color: transparent; color: var(--cy-dim); }
-      .dc-btn[data-kind=danger] { color: var(--cy-red); border-color: rgba(255, 77, 109, .45); background: rgba(255, 77, 109, .06); }
-      .dc-btn[data-kind=danger]:hover:not([disabled]) { background: rgba(255, 77, 109, .14); box-shadow: 0 0 16px -4px rgba(255, 77, 109, .8); }
-      .dc-btn[disabled] { opacity: .38; cursor: not-allowed; box-shadow: none; }
-      .dc-hero-actions .dc-btn:not([data-kind=primary]) { background: rgba(5, 6, 16, .55); }
+      .dc-btn[data-kind=primary] { color: var(--cy-btn-primary-fg); font-weight: 650; border-color: transparent;
+        background: var(--cy-btn-primary);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 8px 20px -8px rgba(0, 198, 255, calc(.75 * var(--lg-glow) + .2)); }
+      .dc-btn[data-kind=primary]:hover:not([disabled]) { filter: brightness(1.06);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 10px 24px -6px rgba(236, 72, 153, calc(.65 * var(--lg-glow) + .2)); }
+      .dc-btn[data-kind=ghost] { background: transparent; border-color: transparent; box-shadow: none; color: var(--cy-dim); }
+      .dc-btn[data-kind=ghost]:hover:not([disabled]) { background: var(--cy-cyan-soft); color: var(--cy-text); }
+      .dc-btn[data-kind=danger] { color: var(--cy-red); border-color: rgba(225, 29, 72, .35); background: rgba(225, 29, 72, .08); }
+      .dc-btn[data-kind=danger]:hover:not([disabled]) { background: rgba(225, 29, 72, .16); }
+      .dc-btn[disabled] { opacity: .42; cursor: not-allowed; box-shadow: none; }
 
-      .dc-input, .dc-textarea, .dc-select { width: 100%; box-sizing: border-box; font: inherit; font-size: 12.5px; color: var(--cy-text);
-        background: var(--cy-sunken); border: 1px solid var(--cy-line); border-radius: var(--r-sm); padding: 9px 12px;
-        transition: border-color .15s, box-shadow .15s; }
-      .dc-input::placeholder, .dc-textarea::placeholder { color: #6a7299; }
+      .dc-input, .dc-textarea, .dc-select { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; color: var(--cy-text);
+        background: var(--cy-sunken); border: 1px solid var(--cy-line); border-radius: var(--lg-radius-sm); padding: 9px 12px;
+        transition: border-color .15s, box-shadow .15s, background .15s; }
+      .dc-input::placeholder, .dc-textarea::placeholder { color: var(--cy-faint); opacity: .78; }
       .dc-select option { background: var(--cy-panel-solid); color: var(--cy-text); }
       .dc-row > .dc-input, .dc-row > .dc-select { flex: 1 1 140px; }
       .dc-row > .dc-input[data-narrow], .dc-row > .dc-select[data-narrow] { flex: 0 0 auto; }
       .dc-input[disabled], .dc-textarea[disabled], .dc-select[disabled] { opacity: .5; cursor: not-allowed; }
       .dc-input[type=file] { padding: 6px 8px; cursor: pointer; }
-      .dc-input[type=file]::file-selector-button { margin-right: 10px; padding: 6px 12px; border-radius: var(--r-sm); border: 1px solid var(--cy-line-strong);
-        background: rgba(0, 240, 255, .08); color: var(--cy-text); font: inherit; cursor: pointer; }
-      .dc-input[type=file]::file-selector-button:hover { background: rgba(0, 240, 255, .16); }
-      .dc-textarea { min-height: 260px; line-height: 1.7; resize: vertical; }
-      .dc-input:focus, .dc-textarea:focus, .dc-select:focus { outline: none; border-color: var(--cy-cyan); box-shadow: 0 0 0 3px var(--cy-cyan-soft), 0 0 18px -6px rgba(0, 240, 255, .8); }
-      .dc-label { display: block; font-size: 11.5px; color: var(--cy-dim); margin: 14px 0 7px; letter-spacing: .3px; }
-      .dc-note { font-size: 11px; color: var(--cy-faint); line-height: 1.65; }
+      .dc-input[type=file]::file-selector-button { margin-right: 10px; padding: 6px 12px; border-radius: var(--lg-radius-sm); border: 1px solid var(--cy-line-strong);
+        background: var(--cy-cyan-soft); color: var(--cy-text); font: inherit; cursor: pointer; }
+      .dc-input[type=range] { padding: 0; background: transparent; border: 0; accent-color: var(--cy-cyan); cursor: pointer; }
+      .dc-textarea { min-height: 220px; line-height: 1.7; resize: vertical; }
+      .dc-input:focus, .dc-textarea:focus, .dc-select:focus { outline: none; border-color: var(--cy-cyan); box-shadow: 0 0 0 3px var(--cy-cyan-soft); }
+      .dc-label { display: block; font-size: 12px; font-weight: 550; color: var(--cy-dim); margin: 12px 0 6px; }
+      .dc-note { font-size: 12px; color: var(--cy-faint); line-height: 1.65; }
       .dc-note code, .dc-code { font-family: var(--cy-mono); }
 
-      .dc-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0;
-        border-bottom: 1px solid rgba(0, 240, 255, .08); }
+      .dc-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 0;
+        border-bottom: 1px solid var(--cy-line); }
       .dc-switch:last-child { border-bottom: 0; }
-      .dc-switch-label { font-size: 12.5px; color: var(--cy-text); }
-      .dc-switch-note { margin-top: 3px; font-size: 11px; color: var(--cy-faint); line-height: 1.5; }
-      /* iOS 尺寸的开关：关 = 暗灰底 + 灰钮，开 = 霓虹渐变 + 发光 */
-      .dc-toggle { flex: 0 0 auto; width: 46px; height: 28px; border-radius: 999px; padding: 0; cursor: pointer; position: relative;
-        border: 1px solid #3a3f63; background: #1c1f38; box-shadow: inset 0 1px 3px rgba(0, 0, 0, .6); transition: background .22s, border-color .22s, box-shadow .22s; }
-      .dc-toggle[aria-checked=true] { background: linear-gradient(135deg, #00d8ff, #ff2bd6); border-color: transparent; box-shadow: 0 0 14px -2px rgba(0, 240, 255, .75); }
-      .dc-toggle i { position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #8a90b2;
-        box-shadow: 0 2px 4px rgba(0, 0, 0, .5); transition: left .22s cubic-bezier(.3, .7, .4, 1.2), background .22s; }
-      .dc-toggle[aria-checked=true] i { left: 20px; background: #fff; }
+      .dc-switch-label { font-size: 13px; font-weight: 500; color: var(--cy-text); }
+      .dc-switch-note { margin-top: 2px; font-size: 11.5px; color: var(--cy-faint); line-height: 1.5; }
+      .dc-toggle { flex: 0 0 auto; width: 46px; height: 27px; border-radius: 999px; padding: 0; cursor: pointer; position: relative;
+        border: 1px solid var(--cy-line); background: rgba(148, 163, 184, .28); transition: background .22s, border-color .22s, box-shadow .22s; }
+      .dc-toggle[aria-checked=true] { background: var(--cy-btn-primary); border-color: transparent; box-shadow: 0 0 14px -3px rgba(0, 198, 255, .7); }
+      .dc-toggle i { position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; background: #fff;
+        box-shadow: 0 2px 5px rgba(15, 23, 42, .25); transition: left .22s cubic-bezier(.3, .7, .4, 1.2); }
+      .dc-toggle[aria-checked=true] i { left: 21px; }
       .dc-toggle[disabled] { opacity: .4; cursor: not-allowed; }
       .dc-switch-ctl { display: inline-flex; align-items: center; gap: 9px; flex: 0 0 auto; }
-      .dc-switch-state { min-width: 14px; text-align: right; font-family: var(--cy-mono); font-size: 11px; font-weight: 700; color: var(--cy-faint); }
-      .dc-switch-state[data-on] { color: var(--cy-cyan); text-shadow: 0 0 8px rgba(0, 240, 255, .7); }
+      .dc-switch-state { min-width: 14px; text-align: right; font-size: 11px; font-weight: 650; color: var(--cy-faint); }
+      .dc-switch-state[data-on] { color: var(--cy-cyan); }
+
+      .dc-seg { display: inline-flex; padding: 4px; gap: 4px; border-radius: 999px; background: var(--cy-sunken); border: 1px solid var(--cy-line); }
+      .dc-seg-btn { border: 0; background: transparent; color: var(--cy-dim); font: inherit; font-size: 12.5px; font-weight: 550;
+        padding: 7px 14px; border-radius: 999px; cursor: pointer; transition: background .16s, color .16s, box-shadow .16s; }
+      .dc-seg-btn[data-active] { background: var(--cy-btn-primary); color: var(--cy-btn-primary-fg);
+        box-shadow: 0 4px 12px -4px rgba(0, 198, 255, .6); }
 
       .dc-meme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
-      .dc-meme-card { background: var(--cy-sunken); border: 1px solid var(--cy-line); border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-      .dc-meme-thumb { width: 100%; height: 120px; object-fit: contain; border-radius: 8px; background: rgba(0, 0, 0, .25); }
+      .dc-meme-card { background: var(--cy-sunken); border: 1px solid var(--cy-line); border-radius: 14px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+      .dc-meme-thumb { width: 100%; height: 120px; object-fit: contain; border-radius: 10px; background: rgba(15, 23, 42, .06); }
       .dc-meme-meta { min-width: 0; }
-      .dc-meme-meta .dc-item-title { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dc-meme-meta .dc-item-title { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dc-meme-card .dc-row { gap: 6px; }
-      .dc-meme-upload { margin-top: 12px; padding: 10px; border: 1px dashed var(--cy-line-strong); border-radius: 12px; }
+      .dc-meme-upload { margin-top: 12px; padding: 12px; border: 1px dashed var(--cy-line-strong); border-radius: 14px; }
 
-      .dc-block { background: var(--cy-sunken); border: 1px solid var(--cy-line); border-radius: 16px; overflow: hidden; transition: border-color .15s, box-shadow .15s; }
-      .dc-block[data-on] { border-color: var(--cy-cyan); box-shadow: 0 0 18px -8px rgba(0, 240, 255, .9); background: rgba(0, 240, 255, .04); }
-      .dc-block-head { display: flex; align-items: center; gap: 10px; padding: 11px 13px; cursor: pointer; border-radius: 16px; }
-      .dc-block-head:hover { background: rgba(0, 240, 255, .06); }
-      .dc-block-head:focus-visible { outline-offset: -2px; }
+      .dc-block { background: var(--cy-sunken); border: 1px solid var(--cy-line); border-radius: 16px; overflow: hidden; transition: border-color .15s; }
+      .dc-block[data-on] { border-color: var(--cy-cyan); background: var(--cy-cyan-soft); }
+      .dc-block-head { display: flex; align-items: center; gap: 10px; padding: 11px 13px; cursor: pointer; }
+      .dc-block-head:hover { background: var(--cy-cyan-soft); }
       .dc-caret { width: 12px; flex: 0 0 auto; font-size: 11px; color: var(--cy-magenta); transition: transform .18s; }
       .dc-caret[data-open] { transform: rotate(90deg); }
       .dc-block-body { padding: 2px 13px 13px 35px; display: flex; flex-direction: column; gap: 6px; }
-      .dc-list { display: flex; flex-direction: column; gap: 8px; }
-      /* 环境页：小块横向铺开，尽量一格塞更多信息 */
-      .dc-stepgrid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); }
-      .dc-stepcard { display: flex; flex-direction: column; gap: 4px; padding: 9px 11px; border-radius: 12px;
-        background: var(--cy-sunken); border: 1px solid var(--cy-line); cursor: pointer; min-width: 0; }
+      .dc-list { display: flex; flex-direction: column; gap: 10px; }
+      .dc-stepgrid { display: grid; gap: 9px; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); }
+      .dc-stepcard { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; border-radius: 14px;
+        background: var(--cy-sunken); border: 1px solid var(--cy-line); cursor: pointer; min-width: 0; transition: border-color .15s; }
       .dc-stepcard:hover { border-color: var(--cy-cyan); }
       .dc-stepcard[data-state='running'] { border-color: var(--cy-cyan); box-shadow: 0 0 0 1px var(--cy-cyan) inset; }
-      .dc-stepcard[data-state='failed'] { border-color: var(--cy-yellow); }
-      .dc-stepcard[data-state='ok'] { border-color: rgba(80, 200, 160, .55); }
-      .dc-stepcard .dc-step-name { font-size: 12px; color: var(--cy-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .dc-stepcard .dc-step-meta { font-size: 10.5px; color: var(--cy-faint); display: flex; gap: 6px; align-items: center; }
-      /* 体检 / 引擎：小块横向流动排列，一行尽量多放几个，两行文字也不会撑太高 */
-      .dc-checks { display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; }
-      .dc-checks > .dc-item { flex: 1 1 150px; min-width: 0; padding: 7px 9px; border-radius: 12px; align-items: flex-start; }
-      .dc-checks > .dc-item > .dc-state-dot { margin-top: 4px; }
-      .dc-checks .dc-item-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-      .dc-checks .dc-item-title { font-size: 12px; }
-      /* 环境页：整行铺开，每块内部横向流式排列（和一键安装的步骤卡一样） */
-      .dc-env { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-items: start; }
-      .dc-env .dc-card { padding: 14px 14px 12px; }
-      .dc-env .dc-card-title { font-size: 13px; }
+      .dc-stepcard[data-state='failed'] { border-color: rgba(245, 158, 11, .65); }
+      .dc-stepcard[data-state='ok'] { border-color: rgba(16, 185, 129, .45); }
+      .dc-stepcard .dc-step-name { font-size: 12.5px; font-weight: 550; color: var(--cy-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .dc-stepcard .dc-step-meta { font-size: 11px; color: var(--cy-faint); display: flex; gap: 6px; align-items: center; }
+
+      .dc-checks { display: grid; gap: 9px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+      .dc-env { display: flex; flex-direction: column; gap: 14px; }
       .dc-span-all { grid-column: 1 / -1; }
-      .dc-item { display: flex; align-items: center; gap: 11px; padding: 11px 13px; border-radius: 16px; background: var(--cy-sunken); border: 1px solid var(--cy-line); }
+      .dc-item { display: flex; align-items: center; gap: 11px; padding: 11px 13px; border-radius: 15px; background: var(--cy-sunken); border: 1px solid var(--cy-line); }
       .dc-item[data-on] { border-color: var(--cy-cyan); }
       .dc-item[data-off] .dc-item-title { color: var(--cy-faint); }
       .dc-item-main { flex: 1; min-width: 0; }
-      .dc-item-title { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--cy-text); }
-      .dc-item-sub { margin-top: 3px; font-size: 10.5px; color: var(--cy-faint); overflow-wrap: anywhere; }
-      .dc-code { display: block; margin-top: 5px; font-size: 10.5px; word-break: break-all; color: var(--cy-yellow); opacity: .9; }
-      .dc-badge { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 10px; white-space: nowrap; letter-spacing: .3px;
-        background: rgba(163, 172, 210, .10); border: 1px solid rgba(163, 172, 210, .22); color: var(--cy-dim); }
-      .dc-badge[data-tone=ok] { background: rgba(57, 255, 160, .10); border-color: rgba(57, 255, 160, .40); color: var(--cy-green); }
-      .dc-badge[data-tone=warn] { background: rgba(248, 228, 92, .10); border-color: rgba(248, 228, 92, .40); color: var(--cy-yellow); }
-      .dc-pre { margin: 0; padding: 14px; border-radius: 16px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word;
-        font-family: var(--cy-mono); font-size: 11px; line-height: 1.65; color: #9ef7ff;
-        background: repeating-linear-gradient(0deg, rgba(0, 240, 255, .03) 0 1px, transparent 1px 3px), #04050d;
-        border: 1px solid var(--cy-line); box-shadow: inset 0 0 24px rgba(0, 240, 255, .06); }
-      .dc-qr-wrap { position: relative; display: inline-block; margin-top: 14px; }
-      .dc-qr { display: block; width: 168px; height: 168px; border-radius: 22px; background: #fff; padding: 10px;
-        border: 1px solid var(--cy-cyan); box-shadow: 0 0 0 4px rgba(0, 240, 255, .10), 0 0 26px -4px rgba(0, 240, 255, .8); transition: opacity .2s; }
-      .dc-qr-wrap[data-stale] .dc-qr { opacity: .15; box-shadow: none; border-color: var(--cy-faint); }
-      .dc-qr-mask { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; font-size: 12px; font-weight: 700;
-        font-family: var(--cy-mono); color: var(--cy-magenta); text-shadow: 0 0 10px rgba(255, 43, 214, .8); }
-      .dc-banner { display: flex; align-items: flex-start; gap: 8px; padding: 10px 14px; border-radius: 16px; margin-bottom: 12px; font-size: 12px; line-height: 1.55;
-        background: rgba(248, 228, 92, .07); border: 1px solid rgba(248, 228, 92, .38); color: var(--cy-yellow); }
-      .dc-banner::before { content: "!"; flex: 0 0 auto; font-family: var(--cy-mono); font-weight: 800; }
-      .dc-banner[data-tone=err] { background: rgba(255, 77, 109, .08); border-color: rgba(255, 77, 109, .45); color: #ff8aa0; }
-      .dc-state-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--cy-red); box-shadow: 0 0 8px var(--cy-red); flex: 0 0 auto; align-self: flex-start; margin-top: 5px; }
-      .dc-state-dot[data-ok] { background: var(--cy-green); box-shadow: 0 0 8px var(--cy-green); }
-      .dc-empty { padding: 24px 10px; text-align: center; font-size: 12px; color: var(--cy-faint); letter-spacing: .3px; }
-      .dc-toast { position: fixed; right: 24px; bottom: 24px; z-index: 80; max-width: min(420px, calc(100vw - 48px)); padding: 12px 16px; border-radius: 18px;
-        font-size: 12px; line-height: 1.5; cursor: pointer; text-align: left; font-family: inherit; color: var(--cy-text);
-        background: rgba(14, 16, 34, .92); border: 1px solid var(--cy-line-strong); backdrop-filter: blur(16px);
-        box-shadow: 0 18px 40px rgba(0, 0, 0, .55), 0 0 22px -8px rgba(0, 240, 255, .8); }
-      .dc-toast[data-tone=err] { color: #ff9aae; border-color: rgba(255, 77, 109, .6); box-shadow: 0 18px 40px rgba(0, 0, 0, .55), 0 0 22px -8px rgba(255, 77, 109, .9); }
-      .dc-toast[data-tone=ok] { color: var(--cy-green); border-color: rgba(57, 255, 160, .5); }
-      .dc-split { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr); align-items: start; }
-      @media (max-width: 860px) { .dc-split { grid-template-columns: minmax(0, 1fr); } .dc-page { padding: 18px 14px 60px; } .dc-hero { padding: 22px 18px; } }
+      .dc-item-title { font-size: 13px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--cy-text); }
+      .dc-item-sub { margin-top: 2px; font-size: 11.5px; color: var(--cy-faint); overflow-wrap: anywhere; }
+      .dc-code { display: block; margin-top: 5px; font-size: 11px; word-break: break-all; color: var(--cy-magenta); }
+      .dc-badge { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 550; white-space: nowrap;
+        background: var(--cy-sunken); border: 1px solid var(--cy-line); color: var(--cy-dim); }
+      .dc-badge[data-tone=ok] { background: rgba(16, 185, 129, .14); border-color: rgba(16, 185, 129, .38); color: var(--cy-green); }
+      .dc-badge[data-tone=warn] { background: rgba(245, 158, 11, .14); border-color: rgba(245, 158, 11, .42); color: var(--cy-yellow); }
+      .dc-badge[data-tone=err] { background: rgba(225, 29, 72, .12); border-color: rgba(225, 29, 72, .40); color: var(--cy-red); }
+
+      .dc-guide { display: grid; gap: 11px; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); }
+      .dc-guide-step { display: flex; flex-direction: column; gap: 7px; padding: 13px 14px; border-radius: 16px;
+        background: var(--cy-sunken); border: 1px solid var(--cy-line); transition: border-color .16s; }
+      .dc-guide-step[data-done] { border-color: rgba(16, 185, 129, .42); background: rgba(16, 185, 129, .06); }
+      .dc-flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; font-size: 11.5px; color: var(--cy-dim); }
+      .dc-flow-pill { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--cy-line); background: var(--cy-sunken); }
+      .dc-flow-pill[data-done] { border-color: rgba(16, 185, 129, .45); color: var(--cy-green); background: rgba(16, 185, 129, .10); }
+      .dc-flow-pill[data-active] { border-color: var(--cy-cyan); color: var(--cy-cyan); background: var(--cy-cyan-soft); }
+
+      .dc-pre { margin: 0; padding: 13px 14px; border-radius: 14px; max-height: 250px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+        font-family: var(--cy-mono); font-size: 11.5px; line-height: 1.65; color: var(--cy-pre-fg);
+        background: var(--cy-pre-bg); border: 1px solid var(--cy-line); }
+      .dc-qr-wrap { position: relative; display: inline-block; margin-top: 12px; }
+      .dc-qr { display: block; width: 168px; height: 168px; border-radius: 20px; background: #fff; padding: 10px;
+        border: 1px solid var(--cy-line-strong); box-shadow: 0 12px 28px -12px rgba(0, 198, 255, .45); transition: opacity .2s; }
+      .dc-qr-wrap[data-stale] .dc-qr { opacity: .18; box-shadow: none; }
+      .dc-qr-mask { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; font-size: 12.5px; font-weight: 700; color: var(--cy-magenta); }
+
+      .dc-banner { display: flex; align-items: flex-start; gap: 8px; padding: 10px 14px; border-radius: 14px; margin-bottom: 10px; font-size: 12.5px; line-height: 1.55;
+        background: rgba(245, 158, 11, .11); border: 1px solid rgba(245, 158, 11, .35); color: var(--cy-yellow); }
+      .dc-banner::before { content: "!"; flex: 0 0 auto; font-weight: 800; }
+      .dc-banner[data-tone=err] { background: rgba(225, 29, 72, .10); border-color: rgba(225, 29, 72, .38); color: var(--cy-red); }
+      .dc-banner[data-tone=ok] { background: rgba(16, 185, 129, .10); border-color: rgba(16, 185, 129, .36); color: var(--cy-green); }
+      .dc-banner[data-tone=ok]::before { content: "✓"; }
+      .dc-banner[data-tone=info] { background: var(--cy-cyan-soft); border-color: var(--cy-line-strong); color: var(--cy-text); }
+      .dc-banner[data-tone=info]::before { content: "✦"; color: var(--cy-cyan); }
+
+      .dc-state-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--cy-red); box-shadow: 0 0 8px rgba(225, 29, 72, .45); flex: 0 0 auto; align-self: flex-start; margin-top: 5px; }
+      .dc-state-dot[data-ok] { background: var(--cy-mint); box-shadow: 0 0 8px rgba(16, 217, 152, .65); }
+      .dc-empty { padding: 22px 10px; text-align: center; font-size: 12.5px; color: var(--cy-faint); }
+      .dc-toast { position: fixed; right: 24px; bottom: 24px; z-index: 80; max-width: min(420px, calc(100vw - 48px)); padding: 12px 16px; border-radius: 16px;
+        font-size: 12.5px; line-height: 1.5; cursor: pointer; text-align: left; font-family: inherit; color: var(--cy-text);
+        background: var(--cy-panel); border: 1px solid var(--cy-line-strong);
+        backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+        box-shadow: 0 18px 40px -16px rgba(15, 23, 42, .35); }
+      .dc-toast[data-tone=err] { color: var(--cy-red); border-color: rgba(225, 29, 72, .5); }
+      .dc-toast[data-tone=ok] { color: var(--cy-green); border-color: rgba(16, 185, 129, .5); }
+      .dc-split { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.55fr) minmax(290px, 1fr); align-items: start; }
+
+      /* 首次独立引导页 */
+      .dc-onboard-wrap { max-width: 920px; margin: 18px auto 60px; padding: 0 20px; display: flex; flex-direction: column; gap: 16px; }
+      .dc-onboard-steps { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .dc-onboard-tab { text-align: left; cursor: pointer; padding: 12px 14px; border-radius: var(--lg-radius-md); font: inherit;
+        background: var(--cy-panel); border: 1px solid rgba(255, 255, 255, calc(.3 + var(--lg-gloss) * .45));
+        backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, calc(var(--lg-gloss) * .7));
+        transition: border-color .16s, transform .14s, box-shadow .16s; color: var(--cy-text); }
+      .dc-onboard-tab:hover { transform: translateY(-1px); border-color: var(--cy-line-strong); }
+      .dc-onboard-tab[data-active] { border-color: var(--cy-cyan); box-shadow: 0 0 0 2px var(--cy-cyan-soft), 0 10px 26px -12px rgba(0, 198, 255, .45); }
+      .dc-onboard-tab[data-done] { border-color: rgba(16, 185, 129, .45); }
+
+      /* 外观调参页色板与滑块 */
+      .dc-swatch-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); }
+      .dc-swatch-card { text-align: left; cursor: pointer; padding: 12px; border-radius: 16px; font: inherit; color: var(--cy-text);
+        background: var(--cy-sunken); border: 1.5px solid var(--cy-line); transition: border-color .16s, transform .12s; }
+      .dc-swatch-card[data-active] { border-color: var(--cy-cyan); box-shadow: 0 0 0 2px var(--cy-cyan-soft); }
+      .dc-swatch-bar { height: 34px; border-radius: 10px; margin-bottom: 8px; box-shadow: inset 0 1px 1px rgba(255, 255, 255, .55); }
+      .dc-slider-row { display: flex; flex-direction: column; gap: 5px; padding: 8px 0; border-bottom: 1px solid var(--cy-line); }
+      .dc-slider-row:last-child { border-bottom: 0; }
+      .dc-slider-head { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: var(--cy-text); }
+      .dc-slider-val { font-family: var(--cy-mono); font-size: 12px; color: var(--cy-cyan); font-weight: 600; }
+
+      /* 平滑折叠展开动画（如「让 AI 分类 / 写描述」） */
+      .dc-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .26s cubic-bezier(.22, 1, .36, 1), opacity .2s ease; }
+      .dc-collapse[data-open] { grid-template-rows: 1fr; opacity: 1; }
+      .dc-collapse-inner { overflow: hidden; min-height: 0; }
+
+      @media (max-width: 860px) { .dc-split, .dc-onboard-steps { grid-template-columns: minmax(0, 1fr); } .dc-page { padding: 16px 14px 60px; } .dc-hero { padding: 18px 16px; } }
       @media (prefers-reduced-motion: reduce) { .dc-root *, .dc-toast { transition: none !important; } }
     `
 
@@ -287,8 +457,8 @@ window.__ModuleLoader__.load({
         icon ? h('span', { 'aria-hidden': true }, h(Icon, { name: icon, size: 14 })) : null, children)
     }
 
-    function Card({ title, sub, actions, children, className }) {
-      return h('section', { className: 'dc-card' + (className ? ' ' + className : ''), 'aria-label': typeof title === 'string' && title ? title : undefined },
+    function Card({ title, sub, actions, children, className, style }) {
+      return h('section', { className: 'dc-card' + (className ? ' ' + className : ''), style, 'aria-label': typeof title === 'string' && title ? title : undefined },
         title || actions ? h('div', { className: 'dc-card-head' },
           h('div', null, h('div', { className: 'dc-card-title' }, title || ''), sub ? h('div', { className: 'dc-card-sub' }, sub) : null),
           actions || null) : null,
@@ -395,7 +565,20 @@ window.__ModuleLoader__.load({
     const ENGLISH_SAMBERT = /^sambert-(betty|beth|cally|cindy|eva|donna|brian)-v\d/i
 
     // 语音表单里会提交的字段（和 /api/companion/tts/config 认的一致）
-    const TTS_FORM_KEYS = ['provider','baseUrl','model','voice','language','workspace','instructions','refAudio','refText','refLanguage','speed','sampleRate','timeoutSec','customBody','customAudioField','qwenModel','qwenSource','qwenDevice','qwenPort','qwenHost','qwenAutoStart','pipIndex']
+    const TTS_FORM_KEYS = [
+      'provider', 'baseUrl', 'model', 'voice', 'language', 'workspace', 'localVoiceMode',
+      'instructions', 'refAudio', 'refText', 'refLanguage', 'speed', 'sampleRate', 'timeoutSec',
+      'customBody', 'customAudioField', 'qwenModel', 'qwenSource', 'qwenDevice', 'qwenPort',
+      'qwenHost', 'qwenAutoStart', 'pipIndex', 'localEngines',
+      'mcpTransport', 'mcpUrl', 'mcpCommand', 'mcpArgs', 'mcpCwd', 'mcpTool', 'customModelId',
+    ]
+    const MANAGED_LOCAL_IDS = ['qwen3-local', 'qwen3-vllm', 'cosyvoice', 'fish-speech', 'gpt-sovits']
+    const CLONE_LOCAL_IDS = ['qwen3-local', 'qwen3-vllm', 'cosyvoice', 'fish-speech', 'gpt-sovits', 'mcp-local']
+    const LOCAL_DUAL_MODE_IDS = ['qwen3-local', 'qwen3-vllm', 'cosyvoice', 'fish-speech', 'gpt-sovits', 'mcp-local']
+    const PROMPT_CAPABLE_LOCAL_IDS = ['qwen3-local', 'qwen3-vllm', 'mcp-local']
+    const PROMPT_INCONSISTENT_WARNING = '写提示词合成会导致每次合成效果不一致，建议使用样本克隆'
+    const AIGENGTU_URL = 'https://aigengtu.com/'
+    const HIDDEN_DOCTOR_IDS = new Set(['uv', 'venv', 'python', 'ffmpeg', 'yt-dlp', 'tts', 'storyboard', 'qq', 'qqbot-patch', 'engines', 'setup', 'video-tools'])
 
     function errText(error) {
       return String((error && error.message) || error)
@@ -430,48 +613,148 @@ window.__ModuleLoader__.load({
     }
 
     const LOCAL_STATE_TEXT = {
-      stopped: '没在跑', starting: '启动中…', loading: '加载模型中（第一次会下载，较久）…', ready: '运行中', stopping: '停止中…', error: '出错了',
+      stopped: '未运行', starting: '启动中…', loading: '下载/加载模型中（首次较久）…', ready: '运行中', stopping: '停止中…', error: '出错了',
+    }
+    const SUIT_TONE = { recommended: 'ok', usable: 'neutral', warning: 'warn', unsupported: 'err' }
+
+    /** 硬件 / CUDA 环境卡（精简排版：一行标签 + 一条推荐，可选提示默认折叠）。 */
+    function HardwareCudaCard({ hardware, busy, onRefresh, onApplyBest, onCopy }) {
+      const [showTips, setShowTips] = useState(false)
+      if (!hardware) {
+        return h(Card, {
+          title: '显卡与 CUDA 环境',
+          sub: '正在探测本机 GPU、NVIDIA 驱动、CUDA 版本与内存…',
+          actions: h(Btn, { icon: 'refresh', disabled: busy['hw-refresh'], onClick: onRefresh }, '刷新'),
+        }, h('div', { className: 'dc-empty' }, '体检中…'))
+      }
+      const gpus = Array.isArray(hardware.gpus) ? hardware.gpus : []
+      const gpuLabel = gpus.length
+        ? gpus.map((g) => `${g.name}（${g.vramTotalGb} GB · 驱动 ${g.driver || '?'}）`).join(' / ')
+        : (hardware.mpsAvailable ? 'Apple Silicon MPS' : '无 NVIDIA 显卡（CPU）')
+      const cudaLabel = hardware.driverCuda
+        ? `CUDA ${hardware.driverCuda.raw}` + (hardware.nvccVersion ? ` · nvcc ${hardware.nvccVersion.raw}` : '')
+        : (hardware.mpsAvailable ? 'MPS 加速' : '无 CUDA')
+      const torch = hardware.torch || {}
+      const checklist = Array.isArray(hardware.fixChecklist) ? hardware.fixChecklist : []
+      const criticalItems = checklist.filter((x) => x && x.severity === 'error')
+      const optionalItems = checklist.filter((x) => x && x.severity !== 'error')
+      const warnings = Array.isArray(hardware.warnings) ? hardware.warnings : []
+      return h(Card, {
+        title: '显卡与 CUDA 环境',
+        sub: '自动识别驱动支持的最高 CUDA 版本并匹配 PyTorch 轮子与国内镜像',
+        actions: h('div', { className: 'dc-row' },
+          h(Btn, { icon: 'spark', kind: 'primary', disabled: busy['apply-best'], onClick: onApplyBest }, '采用推荐方案'),
+          h(Btn, { icon: 'refresh', disabled: busy['hw-refresh'], onClick: onRefresh }, busy['hw-refresh'] ? '检测中…' : '重新检测')),
+      },
+        h('div', { className: 'dc-row', style: { flexWrap: 'wrap', gap: '7px', marginBottom: '10px' } },
+          h(Badge, { tone: gpus.length ? (torch.driverTooOld ? 'err' : 'ok') : (hardware.mpsAvailable ? 'ok' : 'warn') }, gpuLabel),
+          h(Badge, { tone: torch.device === 'cuda' || torch.device === 'mps' ? 'ok' : 'neutral' }, 'PyTorch ' + (torch.tag || 'cpu').toUpperCase()),
+          h(Badge, null, cudaLabel),
+          h(Badge, null, `内存 ${hardware.ramGb || '?'} GB（空 ${hardware.freeRamGb || '?'} GB）`),
+          hardware.freeDiskGb ? h(Badge, { tone: hardware.freeDiskGb < 10 ? 'warn' : 'neutral' }, `磁盘 ${hardware.freeDiskGb} GB`) : null),
+        hardware.bestChoice ? h('div', { className: 'dc-banner', 'data-tone': 'ok', style: { marginBottom: warnings.length || criticalItems.length || optionalItems.length ? '8px' : 0 } },
+          h('div', null,
+            h('div', { style: { fontWeight: 650 } }, hardware.bestChoice.title),
+            h('div', { style: { opacity: 0.9, marginTop: '2px' } }, hardware.bestChoice.reason))) : null,
+        warnings.length ? h('div', { className: 'dc-note', style: { marginBottom: criticalItems.length || optionalItems.length ? '8px' : 0, color: 'var(--cy-yellow)' } }, '提示：' + warnings.join(' ')) : null,
+        criticalItems.length ? h('div', { className: 'dc-list', style: { marginBottom: optionalItems.length ? '8px' : 0 } },
+          criticalItems.map((item) => h('div', { key: item.id, className: 'dc-item' },
+            h('span', { className: 'dc-state-dot' }),
+            h('div', { className: 'dc-item-main' },
+              h('div', { className: 'dc-item-title' }, item.title),
+              h('div', { className: 'dc-item-sub' }, item.detail),
+              item.command ? h('code', { className: 'dc-code' }, item.command) : null),
+            h('div', { className: 'dc-row', style: { gap: '6px' } },
+              item.command ? h(Btn, { icon: 'copy', onClick: () => onCopy(item.command, '命令') }, '复制命令') : null,
+              item.url ? h(Btn, { icon: 'open', onClick: () => window.open(item.url, '_blank', 'noopener') }, '下载页') : null)))) : null,
+        optionalItems.length ? h('div', null,
+          h(Btn, { kind: 'ghost', onClick: () => setShowTips((v) => !v) }, showTips ? '收起可选环境建议' : `查看可选环境建议（${optionalItems.length} 项）`),
+          showTips ? h('div', { className: 'dc-list', style: { marginTop: '8px' } },
+            optionalItems.map((item) => h('div', { key: item.id, className: 'dc-item' },
+              h('div', { className: 'dc-item-main' },
+                h('div', { className: 'dc-item-title' }, item.title),
+                h('div', { className: 'dc-item-sub' }, item.detail),
+                item.command ? h('code', { className: 'dc-code' }, item.command) : null),
+              h('div', { className: 'dc-row', style: { gap: '6px' } },
+                item.command ? h(Btn, { icon: 'copy', onClick: () => onCopy(item.command, '命令') }, '复制') : null,
+                item.url ? h(Btn, { icon: 'open', onClick: () => window.open(item.url, '_blank', 'noopener') }, '下载页') : null)))) : null) : null)
     }
 
-    /** 自带的本地 Qwen3-TTS：装环境 → 选模型 / 设备 → 启动。 */
-    function LocalQwenCard({ form, edit, local, busy, act, logOpen, setLogOpen }) {
-      const installed = Boolean(local && local.installed)
-      const inst = (local && local.install) || { state: 'idle' }
-      const srv = (local && local.server) || { state: 'stopped' }
+    /** 统一的 5 引擎本地语音大模型托管卡：一键装环境（自动配 CUDA/镜像）→ 启动服务 → 试听。 */
+    function LocalEngineManagerCard({ engineId, engineState, engCfg, form, editEng, editRoot, busy, onInstall, onCancel, onStart, onStop, logOpen, setLogOpen }) {
+      const installed = Boolean(engineState && engineState.installed)
+      const inst = (engineState && engineState.install) || { state: 'idle' }
+      const srv = (engineState && engineState.server) || { state: 'stopped' }
+      const suit = (engineState && engineState.suitability) || null
+      const models = (engineState && Array.isArray(engineState.models)) ? engineState.models : []
       const running = ['starting', 'loading', 'ready'].includes(srv.state)
-      const log = String((inst.state === 'running' || !srv.log ? inst.log : srv.log) || '').trim()
-      return h(Card, { title: '本地 Qwen3-TTS', sub: !local ? '读取中…' : (installed ? '环境已装好 · 服务' + (LOCAL_STATE_TEXT[srv.state] || srv.state) : '还没装环境') },
-        inst.state === 'running' ? h('div', { className: 'dc-banner', role: 'status' }, '正在安装：' + (inst.step || '…') + '（PyTorch 有几百 MB 到几 GB，看网速）') : null,
-        inst.state === 'error' ? h('div', { className: 'dc-banner', 'data-tone': 'err' }, '安装失败：' + (inst.step || '看下面的日志')) : null,
-        srv.state === 'error' && srv.error ? h('div', { className: 'dc-banner', 'data-tone': 'err' }, '服务：' + srv.error) : null,
+      const installing = inst.state === 'running'
+      const ready = srv.state === 'ready'
+      const log = String((installing || !srv.log ? inst.log : srv.log) || '').trim()
+      const [advanced, setAdvanced] = useState(false)
+      const name = (engineState && engineState.name) || engineId
+      const unsupported = Boolean(suit && suit.level === 'unsupported')
+      return h(Card, {
+        title: `本机托管：${name}`,
+        sub: !engineState ? '读取状态中…' : (installed ? '独立环境已装好 · 服务' + (LOCAL_STATE_TEXT[srv.state] || srv.state) : '还没装环境（点下面第 ① 步自动配 CUDA 与依赖）'),
+        actions: suit ? h(Badge, { tone: SUIT_TONE[suit.level] || 'neutral' }, suit.badge) : null,
+      },
+        // 3 步傻瓜式流程图
+        h('div', { className: 'dc-flow' },
+          h('span', { className: 'dc-flow-pill', 'data-done': installed ? '' : undefined, 'data-active': installing ? '' : undefined }, (installed ? '✓ ' : '') + '① 一键装环境（自动配 CUDA）'),
+          h('span', null, '→'),
+          h('span', { className: 'dc-flow-pill', 'data-done': ready ? '' : undefined, 'data-active': running && !ready ? '' : undefined }, (ready ? '✓ ' : '') + '② 启动服务（自动下模型）'),
+          h('span', null, '→'),
+          h('span', { className: 'dc-flow-pill', 'data-done': ready ? '' : undefined }, '③ 点右侧「保存并试听」')),
+        suit ? h('div', { className: 'dc-note', style: { marginBottom: '8px' } }, suit.reason) : null,
+        installing ? h('div', { className: 'dc-banner', role: 'status' }, '正在安装：' + (inst.step || '准备中…') + (inst.torchTag ? `（PyTorch ${inst.torchTag.toUpperCase()}）` : '') + ' — 首次下载 PyTorch 与权重需几分钟，可随时展开日志查看。') : null,
+        inst.state === 'error' ? h('div', { className: 'dc-banner', 'data-tone': 'err' }, '安装失败：' + (inst.step || '请展开下方日志查看原因；网络波动可直接再点一次继续')) : null,
+        srv.state === 'error' && srv.error ? h('div', { className: 'dc-banner', 'data-tone': 'err' }, '服务异常：' + srv.error) : null,
+        ready ? h('div', { className: 'dc-banner', 'data-tone': 'ok' }, `服务已就绪（${srv.baseUrl || ''}），直接点右侧「保存并试听」即可！`) : null,
+        models.length ? h('div', null,
+          h('label', { className: 'dc-label', htmlFor: 'dc-eng-model-' + engineId }, '模型版本'),
+          h('select', {
+            id: 'dc-eng-model-' + engineId, className: 'dc-select',
+            value: engCfg.model || (models[0] && models[0].id) || '',
+            onChange: (e) => editEng(engineId, 'model', e.target.value),
+          }, models.map((m) => h('option', { key: m.id, value: m.id }, m.name + (m.size ? ' · ' + m.size : ''))))) : null,
         h('div', { className: 'dc-row', style: { gap: '10px', alignItems: 'flex-start' } },
           h('div', { style: { flex: '1 1 140px' } },
-            h('label', { className: 'dc-label', htmlFor: 'dc-q-device' }, '设备'),
-            h('select', { id: 'dc-q-device', className: 'dc-select', value: form.qwenDevice || 'auto', onChange: (e) => edit('qwenDevice', e.target.value) },
-              [['auto', '自动（有显卡用显卡）'], ['cuda', 'NVIDIA 显卡（CUDA）'], ['mps', '苹果芯片（MPS）'], ['cpu', '只用 CPU']].map(([v, l]) => h('option', { key: v, value: v }, l)))),
+            h('label', { className: 'dc-label', htmlFor: 'dc-eng-dev-' + engineId }, '运行设备'),
+            h('select', { id: 'dc-eng-dev-' + engineId, className: 'dc-select', value: engCfg.device || 'auto', onChange: (e) => editEng(engineId, 'device', e.target.value) },
+              [['auto', '自动（推荐，按体检匹配）'], ['cuda', 'NVIDIA 显卡（CUDA）'], ['mps', '苹果芯片（MPS）'], ['cpu', '只用 CPU']].map(([v, l]) => h('option', { key: v, value: v }, l)))),
           h('div', { style: { flex: '1 1 140px' } },
-            h('label', { className: 'dc-label', htmlFor: 'dc-q-source' }, '模型下载源'),
-            h('select', { id: 'dc-q-source', className: 'dc-select', value: form.qwenSource || 'modelscope', onChange: (e) => edit('qwenSource', e.target.value) },
-              [['modelscope', 'ModelScope（国内快）'], ['huggingface', 'Hugging Face'], ['hf-mirror', 'HF 镜像（hf-mirror.com）']].map(([v, l]) => h('option', { key: v, value: v }, l)))),
-          h('div', { style: { flex: '0 1 110px' } },
-            h('label', { className: 'dc-label', htmlFor: 'dc-q-port' }, '端口'),
-            h('input', { id: 'dc-q-port', className: 'dc-input', type: 'number', min: 1024, max: 65535, value: String(form.qwenPort || 8077), onChange: (e) => edit('qwenPort', e.target.value) }))),
-        h('label', { className: 'dc-label', htmlFor: 'dc-q-pip' }, 'Python 包镜像（可空；国内可填 https://pypi.tuna.tsinghua.edu.cn/simple）'),
-        h('input', { id: 'dc-q-pip', className: 'dc-input', value: form.pipIndex || '', placeholder: '留空用 PyPI 官方源', onChange: (e) => edit('pipIndex', e.target.value) }),
+            h('label', { className: 'dc-label', htmlFor: 'dc-eng-src-' + engineId }, '模型下载源'),
+            h('select', { id: 'dc-eng-src-' + engineId, className: 'dc-select', value: engCfg.source || 'modelscope', onChange: (e) => editEng(engineId, 'source', e.target.value) },
+              [['modelscope', 'ModelScope（国内最快，推荐）'], ['hf-mirror', 'HF 国内镜像（hf-mirror）'], ['huggingface', 'HuggingFace 官方']].map(([v, l]) => h('option', { key: v, value: v }, l)))),
+          h('div', { style: { flex: '0 1 105px' } },
+            h('label', { className: 'dc-label', htmlFor: 'dc-eng-port-' + engineId }, '端口'),
+            h('input', { id: 'dc-eng-port-' + engineId, className: 'dc-input', type: 'number', min: 1024, max: 65535, value: String(engCfg.port || (engineState && engineState.defaultPort) || 8077), onChange: (e) => editEng(engineId, 'port', Number(e.target.value) || (engineState && engineState.defaultPort) || 8077) }))),
         h('div', { style: { marginTop: '6px' } },
-          h(ToggleRow, { label: '对局域网开放', note: '默认只本机能用；打开后虚拟机宿主 / 别的电脑也能连（自己确认网络可信）', on: form.qwenHost === '0.0.0.0', onChange: (v) => edit('qwenHost', v ? '0.0.0.0' : '127.0.0.1') }),
-          h(ToggleRow, { label: '跟着 DSH 一起启动', note: '开着的话，DSH 一启动就在后台加载模型，QQ 语音不用等', on: form.qwenAutoStart === true, onChange: (v) => edit('qwenAutoStart', v) })),
-        h('div', { className: 'dc-row', style: { marginTop: '12px' } },
-          h(Btn, { icon: 'save', kind: installed ? undefined : 'primary', disabled: busy['local-install'] || inst.state === 'running' || running, onClick: () => act('install') }, inst.state === 'running' ? '安装中…' : (installed ? '重装 / 更新环境' : '安装环境')),
+          h(ToggleRow, { label: '跟着 DSH 一起自动启动', note: '开着的话，DSH 启动后自动在后台把语音服务拉起来，QQ 发语音不用等', on: engCfg.autoStart === true, onChange: (v) => editEng(engineId, 'autoStart', v) })),
+        h('div', { className: 'dc-row', style: { marginTop: '10px', flexWrap: 'wrap' } },
+          installing
+            ? h(Btn, { icon: 'refresh', kind: 'danger', disabled: busy['eng-cancel'], onClick: () => onCancel(engineId) }, '取消安装')
+            : h(Btn, { icon: 'save', kind: installed ? undefined : 'primary', disabled: unsupported || busy['eng-install'] || running, onClick: () => onInstall(engineId) }, installed ? '重装 / 修复环境' : '① 一键安装环境（自动配 CUDA）'),
           running
-            ? h(Btn, { icon: 'check', kind: 'danger', disabled: busy['local-stop'] || srv.state === 'stopping', onClick: () => act('stop') }, '停止')
-            : h(Btn, { icon: 'play', kind: 'primary', disabled: !installed || busy['local-start'] || inst.state === 'running', onClick: () => act('start') }, '保存并启动'),
-          log ? h(Btn, { icon: 'open', kind: 'ghost', onClick: () => setLogOpen(!logOpen) }, logOpen ? '收起日志' : '看日志') : null),
-        logOpen && log ? h('pre', { className: 'dc-pre', style: { marginTop: '10px', maxHeight: '220px' }, tabIndex: 0, 'aria-label': '本地 Qwen3-TTS 日志' }, log.slice(-6000)) : null,
+            ? h(Btn, { icon: 'check', kind: 'danger', disabled: busy['eng-stop'] || srv.state === 'stopping', onClick: () => onStop(engineId) }, '停止服务')
+            : h(Btn, { icon: 'play', kind: 'primary', disabled: unsupported || !installed || busy['eng-start'] || installing, onClick: () => onStart(engineId) }, '② 保存并启动服务'),
+          log ? h(Btn, { icon: 'open', kind: 'ghost', onClick: () => setLogOpen(!logOpen) }, logOpen ? '收起日志' : '看安装/运行日志') : null,
+          h(Btn, { kind: 'ghost', onClick: () => setAdvanced((v) => !v) }, advanced ? '收起高级选项' : '高级选项（CUDA 轮子/镜像）')),
+        advanced ? h('div', { style: { marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--cy-line)' } },
+          h('div', { className: 'dc-row', style: { gap: '10px', alignItems: 'flex-start' } },
+            h('div', { style: { flex: '1 1 160px' } },
+              h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-eng-cuda-' + engineId }, 'PyTorch CUDA 轮子（默认自动）'),
+              h('select', { id: 'dc-eng-cuda-' + engineId, className: 'dc-select', value: engCfg.cudaTag || 'auto', onChange: (e) => editEng(engineId, 'cudaTag', e.target.value) },
+                [['auto', '自动按 NVIDIA 驱动匹配（推荐）'], ['cu128', 'CUDA 12.8（RTX 50 系）'], ['cu126', 'CUDA 12.6'], ['cu124', 'CUDA 12.4'], ['cu121', 'CUDA 12.1'], ['cu118', 'CUDA 11.8（老卡）'], ['cpu', '纯 CPU 轮子']].map(([v, l]) => h('option', { key: v, value: v }, l)))),
+            h('div', { style: { flex: '2 1 200px' } },
+              h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-eng-pip-' + engineId }, '自定义 PyPI 镜像（留空则自动测速选最快国内源）'),
+              h('input', { id: 'dc-eng-pip-' + engineId, className: 'dc-input', value: form.pipIndex || '', placeholder: '留空自动测速清华/中科大/阿里云', onChange: (e) => editRoot('pipIndex', e.target.value) }))),
+          h(ToggleRow, { label: '对局域网开放（0.0.0.0）', note: '默认只监听 127.0.0.1；打开后局域网其它电脑/宿主机也能调用（请确认局域网可信）', on: engCfg.host === '0.0.0.0', onChange: (v) => editEng(engineId, 'host', v ? '0.0.0.0' : '127.0.0.1') })) : null,
+        logOpen && log ? h('pre', { className: 'dc-pre', style: { marginTop: '10px', maxHeight: '240px' }, tabIndex: 0, 'aria-label': name + ' 日志' }, log.slice(-8000)) : null,
         h('div', { className: 'dc-note', style: { marginTop: '10px' } },
-          '· 环境装在 DSH 目录的 tts-qwen3 里，不动系统 Python，也不动 B站 那个环境。', h('br'),
-          '· 没显卡建议选 0.6B；1.7B 在 CPU 上一句话可能要几十秒。苹果芯片自动用 MPS。', h('br'),
-          '· Linux + NVIDIA 想要更快，可以改用上面的「vLLM-Omni」预设，在那台机器上自己跑 vLLM。'))
+          '· 每个引擎装在独立虚拟环境里（' + ((engineState && engineState.root) || '$DSH_HOME/tts-engines') + '），互不干扰也不碰系统 Python。', h('br'),
+          '· 启动新引擎时会自动停掉之前运行的其他本地语音引擎，防止同时占用显存/内存导致卡死。'))
     }
 
     function readFileAsDataUrl(file) {
@@ -504,8 +787,17 @@ window.__ModuleLoader__.load({
         if (ok) { setFile(null); setFileNote(''); setRefText(''); setName(''); if (inputRef.current) inputRef.current.value = '' }
       }
       const voices = Array.isArray(list) ? list : []
-      return h(Card, { title: '角色声音（克隆）', sub: '上传一段角色的声音，用 Qwen3-TTS Base 模型直接模仿；不用训练，几秒钟就能用' },
-        h('div', { className: 'dc-note' }, '要求：一个人在说话、没有背景音乐，3–30 秒（超过 30 秒只取前 30 秒）。最好把这段话的原文也填上，像不像主要看这一步；不填也能用，但只模仿音色。'),
+      const cloneHint = provider === 'qwen3-vllm'
+        ? '；vLLM-Omni 会自动切换为 Base 克隆模型（如果已在运行，请先点停止再启动）。'
+        : provider === 'qwen3-local'
+          ? '；内置 Qwen3-TTS 会自动切为 Base 模型，重启服务即可生效。'
+          : provider === 'cosyvoice'
+            ? '；CosyVoice 会自动走 /inference_zero_shot（带原文）或 /inference_instruct2（带风格指令）。'
+            : provider === 'fish-speech'
+              ? '；Fish-Speech 会把参考音频直接内联到合成请求中，立刻生效。'
+              : '；GPT-SoVITS 会自动填入参考音频路径与参考文本，立刻生效。'
+      return h(Card, { title: '角色声音（零样本克隆）', sub: '上传 3–30 秒角色声音，免训练直接模仿；支持全部 5 款本地语音引擎' },
+        h('div', { className: 'dc-note' }, '要求：单人清晰说话、无背景音乐，3–30 秒（超过 30 秒自动截前 30 秒）。填上这段话的原文效果最像。'),
         h('label', { className: 'dc-label', htmlFor: 'dc-vc-file' }, '音频文件（wav / mp3 / m4a / ogg / flac）'),
         h('input', { id: 'dc-vc-file', ref: inputRef, className: 'dc-input', type: 'file', accept: 'audio/*,.wav,.mp3,.m4a,.ogg,.flac,.aac', onChange: (e) => pick(e.target.files && e.target.files[0]) }),
         fileNote ? h('div', { className: 'dc-note', style: { marginTop: '4px' } }, fileNote) : null,
@@ -531,10 +823,285 @@ window.__ModuleLoader__.load({
             h(Btn, { icon: 'refresh', kind: 'danger', label: '删除 ' + v.name, disabled: busy['voice-delete'], onClick: () => onDelete(v) }, '删除')))))
           : h('div', { className: 'dc-note' }, '还没有。上传一段之后会出现在这里。'),
         h('div', { className: 'dc-note', style: { marginTop: '10px' } },
-          '· 点「用这个声音」会把模型换成同尺寸的 Base（克隆）模型' + (provider === 'qwen3-vllm' ? '；vLLM-Omni 那边也要用 Base 模型启动。' : '；本地服务要重启一次才会换上。'), h('br'),
-          '· 换好后在右边「试听」就能听效果；QQ 回复也会用这个声音。', h('br'),
-          '· 只上传你有权使用的声音；不要用来冒充真人。', h('br'),
-          '· 想要更像：可以再做「微调训练」，但要 NVIDIA 显卡和几十分钟的录音，目前没放进这个页面。'))
+          '· 点「用这个声音」会自动把当前选中的本地引擎配置好' + cloneHint, h('br'),
+          '· 换好后点右侧「保存并试听」即可听效果；QQ 回复也会用这个声音。', h('br'),
+          '· 只上传你有权使用的声音；不要用来冒充真人。'))
+    }
+
+    /** 双向本地 CUDA 语音 MCP 枢纽：对外开放标准 MCP 接口 + 管理本地 CUDA 自训权重模型。 */
+    function LocalMcpHubCard({ mcpInfo, customModels, activeCustomId, busy, onCopy, onRefresh, onRegisterModel, onDeleteModel, onSelectModel }) {
+      const [subTab, setSubTab] = useState('server')
+      const [showJson, setShowJson] = useState(false)
+      const [form, setForm] = useState({ id: '', name: '', engine: 'gpt-sovits', checkpointDir: '', gptWeights: '', sovitsWeights: '', baseUrl: '', refAudio: '', refText: '', notes: '' })
+      const models = Array.isArray(customModels) ? customModels : []
+      const tools = (mcpInfo && Array.isArray(mcpInfo.tools)) ? mcpInfo.tools : []
+      const submitModel = async () => {
+        if (!form.id.trim()) return
+        const ok = await onRegisterModel(form)
+        if (ok) setForm({ id: '', name: '', engine: 'gpt-sovits', checkpointDir: '', gptWeights: '', sovitsWeights: '', baseUrl: '', refAudio: '', refText: '', notes: '' })
+      }
+      return h(Card, {
+        title: '本地 CUDA 语音 MCP 接口与自训模型',
+        sub: '标准 MCP 双向通道：既可把你电脑上本地 CUDA 训练的语音模型注册进来，也可给 DSH / Cursor / 外部脚本直接调用',
+        actions: h('div', { className: 'dc-row' },
+          h('div', { className: 'dc-seg' },
+            h('button', { type: 'button', className: 'dc-seg-btn', 'data-active': subTab === 'server' ? '' : undefined, onClick: () => setSubTab('server') }, '开放 MCP 接口'),
+            h('button', { type: 'button', className: 'dc-seg-btn', 'data-active': subTab === 'models' ? '' : undefined, onClick: () => setSubTab('models') }, `自训模型 (${models.length})`)),
+          h(Btn, { icon: 'refresh', kind: 'ghost', onClick: onRefresh }, '刷新')),
+      },
+        subTab === 'server' ? h('div', null,
+          h('div', { className: 'dc-banner', 'data-tone': 'info' }, '支持 HTTP JSON-RPC 与 stdio 两种标准 MCP 接入方式：外部 Agent 或你的本地 CUDA 训练工作流可直接调用本插件探测显卡、注册微调权重、启停引擎与合成语音。'),
+          mcpInfo ? h('div', { className: 'dc-list' },
+            h('div', { className: 'dc-item' },
+              h('div', { className: 'dc-item-main' },
+                h('div', { className: 'dc-item-title' }, 'HTTP MCP 端点（POST JSON-RPC 2.0）'),
+                h('code', { className: 'dc-code' }, mcpInfo.httpUrl || '/api/companion/mcp')),
+              h(Btn, { icon: 'copy', onClick: () => onCopy(mcpInfo.httpUrl || '', 'HTTP MCP 地址') }, '复制')),
+            h('div', { className: 'dc-item' },
+              h('div', { className: 'dc-item-main' },
+                h('div', { className: 'dc-item-title' }, '独立 Stdio MCP 服务命令'),
+                h('code', { className: 'dc-code' }, (mcpInfo.stdioCommand || 'node') + ' ' + ((mcpInfo.stdioArgs || []).join(' ')))),
+              h(Btn, { icon: 'copy', onClick: () => onCopy((mcpInfo.stdioCommand || 'node') + ' ' + ((mcpInfo.stdioArgs || []).join(' ')), 'stdio 命令') }, '复制'))) : h('div', { className: 'dc-empty' }, '正在读取 MCP 接口信息…'),
+          tools.length ? h('div', { style: { marginTop: '10px' } },
+            h('div', { className: 'dc-label', style: { marginTop: 0 } }, '已开放的 MCP 工具（' + tools.length + ' 个）'),
+            h('div', { className: 'dc-row', style: { gap: '6px', flexWrap: 'wrap' } },
+              tools.map((t) => h(Badge, { key: t.name, tone: 'ok' }, t.name)))) : null,
+          h('div', { className: 'dc-row', style: { marginTop: '12px' } },
+            h(Btn, { icon: 'copy', kind: 'primary', disabled: !mcpInfo || !mcpInfo.mcpJson, onClick: () => onCopy(mcpInfo && mcpInfo.mcpJson, 'MCP 配置 JSON') }, '一键复制 MCP 配置 JSON'),
+            h(Btn, { kind: 'ghost', disabled: !mcpInfo || !mcpInfo.mcpJson, onClick: () => setShowJson((v) => !v) }, showJson ? '收起配置示例' : '查看配置 JSON')),
+          showJson && mcpInfo && mcpInfo.mcpJson ? h('pre', { className: 'dc-pre', style: { marginTop: '8px' } }, mcpInfo.mcpJson) : null)
+          : h('div', null,
+            models.length ? h('div', { className: 'dc-list', style: { marginBottom: '12px' } },
+              models.map((m) => h('div', { key: m.id, className: 'dc-item', 'data-on': activeCustomId === m.id ? '' : undefined },
+                h('div', { className: 'dc-item-main' },
+                  h('div', { className: 'dc-item-title' }, (m.name || m.id) + (activeCustomId === m.id ? '（当前选用）' : '')),
+                  h('div', { className: 'dc-item-sub' }, `${m.id} · ${m.engine}` + (m.checkpointDir ? ` · 权重目录 ${shortPath(m.checkpointDir)}` : '') + (m.baseUrl ? ` · ${m.baseUrl}` : ''))),
+                h('div', { className: 'dc-row', style: { gap: '6px' } },
+                  h(Btn, { icon: 'check', kind: activeCustomId === m.id ? undefined : 'primary', onClick: () => onSelectModel(m) }, activeCustomId === m.id ? '已选' : '选用'),
+                  h(Btn, { icon: 'trash', kind: 'danger', disabled: busy['cm-del'], onClick: () => onDeleteModel(m.id) }, '删除')))))
+              : h('div', { className: 'dc-note', style: { marginBottom: '10px' } }, '还没有注册本地 CUDA 自训模型。填好下面表单或通过 MCP 工具 tts_register_custom_model 即可登记。'),
+            h('div', { className: 'dc-label', style: { marginTop: 0 } }, '注册一个新的本地 CUDA 训练/微调模型'),
+            h('div', { className: 'dc-row', style: { gap: '10px' } },
+              h('input', { className: 'dc-input', value: form.id, placeholder: '唯一 ID（小写字母/数字/-，如 my-voice-v1）', onChange: (e) => setForm((x) => ({ ...x, id: e.target.value })) }),
+              h('input', { className: 'dc-input', value: form.name, placeholder: '显示名称（如 角色微调模型）', onChange: (e) => setForm((x) => ({ ...x, name: e.target.value })) }),
+              h('select', { className: 'dc-select', value: form.engine, onChange: (e) => setForm((x) => ({ ...x, engine: e.target.value })) },
+                [['gpt-sovits', 'GPT-SoVITS'], ['qwen3-local', 'Qwen3-TTS'], ['qwen3-vllm', 'vLLM-Omni'], ['cosyvoice', 'CosyVoice'], ['fish-speech', 'Fish-Speech'], ['mcp-local', '外部本地 MCP'], ['custom-http', '自定义 HTTP']].map(([v, l]) => h('option', { key: v, value: v }, l)))),
+            h('div', { className: 'dc-row', style: { gap: '10px', marginTop: '8px' } },
+              h('input', { className: 'dc-input', value: form.checkpointDir, placeholder: '微调权重目录绝对路径（可选，如 /home/me/models/my_tts）', onChange: (e) => setForm((x) => ({ ...x, checkpointDir: e.target.value })) }),
+              h('input', { className: 'dc-input', value: form.baseUrl, placeholder: '独立服务或 MCP 地址（可选，如 http://127.0.0.1:9880）', onChange: (e) => setForm((x) => ({ ...x, baseUrl: e.target.value })) })),
+            form.engine === 'gpt-sovits' ? h('div', { className: 'dc-row', style: { gap: '10px', marginTop: '8px' } },
+              h('input', { className: 'dc-input', value: form.gptWeights, placeholder: 'GPT 权重 (.ckpt) 绝对路径（可选）', onChange: (e) => setForm((x) => ({ ...x, gptWeights: e.target.value })) }),
+              h('input', { className: 'dc-input', value: form.sovitsWeights, placeholder: 'SoVITS 权重 (.pth) 绝对路径（可选）', onChange: (e) => setForm((x) => ({ ...x, sovitsWeights: e.target.value })) })) : null,
+            h('div', { className: 'dc-row', style: { gap: '10px', marginTop: '8px' } },
+              h('input', { className: 'dc-input', value: form.refAudio, placeholder: '默认参考音频 WAV 绝对路径（可选）', onChange: (e) => setForm((x) => ({ ...x, refAudio: e.target.value })) }),
+              h('input', { className: 'dc-input', value: form.refText, placeholder: '参考音频原文（可选）', onChange: (e) => setForm((x) => ({ ...x, refText: e.target.value })) })),
+            h('div', { className: 'dc-row', style: { marginTop: '10px' } },
+              h(Btn, { icon: 'save', kind: 'primary', disabled: !form.id.trim() || busy['cm-add'], onClick: submitModel }, busy['cm-add'] ? '注册中…' : '注册本地 CUDA 模型'))))
+    }
+
+    /** 独立「外观」调节页：配色主题切换与界面视觉参数调节。 */
+    function AppearanceView({ theme, dirty, busy, onPatch, onPickPreset, onSave, onResetPreset, onResetDefault }) {
+      const t = { ...DEFAULT_THEME, ...(theme || {}) }
+      const sliders = [
+        { key: 'opacity', label: '卡片不透明度', min: 0.25, max: 0.96, step: 0.01, fmt: (v) => Math.round(Number(v) * 100) + '%', hint: '调节卡片背景的不透明比例' },
+        { key: 'blur', label: '背景模糊度', min: 0, max: 40, step: 1, fmt: (v) => Math.round(Number(v)) + ' px', hint: '调节卡片背景的模糊半径' },
+        { key: 'saturate', label: '背景饱和度', min: 100, max: 240, step: 5, fmt: (v) => Math.round(Number(v)) + '%', hint: '调节透出背景的色彩饱和度' },
+        { key: 'gloss', label: '高光描边强度', min: 0, max: 1, step: 0.02, fmt: (v) => Math.round(Number(v) * 100) + '%', hint: '调节卡片顶部反光与边框亮度' },
+        { key: 'radius', label: '卡片圆角', min: 10, max: 32, step: 1, fmt: (v) => Math.round(Number(v)) + ' px', hint: '调节卡片与控件的圆角半径' },
+        { key: 'glow', label: '外发光强度', min: 0, max: 1, step: 0.02, fmt: (v) => Math.round(Number(v) * 100) + '%', hint: '调节卡片和主按钮的外发光强度' },
+        { key: 'fontSize', label: '基准字号', min: 12, max: 16, step: 0.5, fmt: (v) => Number(v).toFixed(1) + ' px', hint: '调节全局正文字号大小' },
+      ]
+      return h('div', { className: 'dc-split' },
+        h('div', { className: 'dc-list', style: { gap: '16px' } },
+          h(Card, { title: '配色主题', sub: '点击切换，实时预览' },
+            h('div', { className: 'dc-swatch-grid' },
+              Object.values(THEME_PRESETS).map((p) => h('button', {
+                key: p.id, type: 'button', className: 'dc-swatch-card', 'data-active': t.preset === p.id ? '' : undefined,
+                onClick: () => onPickPreset(p.id),
+              },
+                h('div', { className: 'dc-swatch-bar', style: { background: p.swatch } }),
+                h('div', { className: 'dc-item-title' }, p.name),
+                h('div', { className: 'dc-item-sub', style: { marginTop: '4px', whiteSpace: 'normal' } }, p.desc))))),
+          h(Card, {
+            title: '界面参数',
+            sub: dirty ? '有未保存的修改，点击保存后生效' : '拖动滑块实时生效',
+            actions: h('div', { className: 'dc-row' },
+              h(Btn, { icon: 'save', kind: 'primary', disabled: busy['ui-save'], onClick: onSave }, busy['ui-save'] ? '保存中…' : '保存外观'),
+              h(Btn, { icon: 'refresh', onClick: onResetPreset }, '重置当前主题'),
+              h(Btn, { kind: 'ghost', onClick: onResetDefault }, '恢复默认')),
+          },
+            sliders.map((s) => h('div', { key: s.key, className: 'dc-slider-row' },
+              h('div', { className: 'dc-slider-head' },
+                h('span', { style: { fontWeight: 550 } }, s.label),
+                h('span', { className: 'dc-slider-val' }, s.fmt(t[s.key]))),
+              h('input', {
+                type: 'range', className: 'dc-input', min: s.min, max: s.max, step: s.step,
+                'aria-label': s.label,
+                value: String(t[s.key]),
+                onChange: (e) => onPatch({ [s.key]: Number(e.target.value) }),
+              }),
+              h('div', { className: 'dc-note', style: { fontSize: '11.5px' } }, s.hint))))),
+        h('div', { className: 'dc-list', style: { gap: '16px' } },
+          h(Card, { title: '实时预览', sub: '当前主题：' + ((THEME_PRESETS[t.preset] && THEME_PRESETS[t.preset].name) || t.preset) },
+            h('div', { className: 'dc-row', style: { marginBottom: '12px' } },
+              h(Badge, null, '不透明 ' + Math.round(t.opacity * 100) + '%'),
+              h(Badge, null, '模糊 ' + Math.round(t.blur) + 'px'),
+              h(Badge, null, '饱和 ' + Math.round(t.saturate) + '%'),
+              h(Badge, null, '圆角 ' + Math.round(t.radius) + 'px')),
+            h('div', { className: 'dc-item', style: { marginBottom: '12px' } },
+              h('div', { className: 'dc-item-main' },
+                h(Metric, { value: '99.8', unit: '%', label: '卡片与数值显示预览' }))),
+            h('div', { className: 'dc-row' },
+              h(Btn, { icon: 'save', kind: 'primary', onClick: onSave }, '保存设置'),
+              h(Btn, { icon: 'refresh', onClick: onResetPreset }, '重置当前主题')))))
+    }
+
+    /** 首次安装独立 4 步新手引导页（完成后收纳到「环境」页常驻）。 */
+    function OnboardingView({
+      wizardStep, setWizardStep, envOk, channelOk, personaOk, voiceOk, qqReady, biliLoggedIn,
+      setupPlan, setupState, setupLogId, setSetupLogId, runAllSetup, loadSetup,
+      qqBind, qqBindPanel, qqBindRefresh, loginQr, loginState, qrStateText, loginStale, biliLogin,
+      projects, cwd, changeProject, draft, setDraft, setDirty, draftRef, dirty, hasDraft, savePersona, createPersona,
+      tts, ttsForm, quickPickVoice, busy, onFinish, onSkip, onCyclePreset, currentPresetName,
+    }) {
+      const stepsMeta = [
+        { idx: 0, title: '① 核心依赖', req: '必配', done: envOk, sub: envOk ? '已全部就绪' : '一键安装 uv/Python/ffmpeg/yt-dlp' },
+        { idx: 1, title: '② 接通频道', req: '必配', done: channelOk, sub: channelOk ? ((qqReady ? 'QQ 已连' : '') + (qqReady && biliLoggedIn ? ' · ' : '') + (biliLoggedIn ? 'B站已登' : '')) : '绑定 QQ 或 绑定 B站' },
+        { idx: 2, title: '③ 角色人格', req: '可选', done: personaOk, sub: personaOk ? `已写 ${String(draft || '').trim().length} 字` : '可去 aigengtu.com 挑提示词' },
+        { idx: 3, title: '④ 语音设置', req: '可选', done: true, sub: voiceOk ? `已启用 ${tts && tts.provider}` : '默认只发文字（有更多选择）' },
+      ]
+      const requiredDone = envOk && channelOk
+      const firstMissingRequired = !envOk ? 0 : (!channelOk ? 1 : -1)
+      const setupRows = (setupState && Array.isArray(setupState.steps) && setupState.steps.length)
+        ? setupState.steps
+        : (setupPlan || []).map((p) => ({ id: p.id, label: p.label, required: p.required, optional: p.optional, state: p.ok ? 'ok' : 'pending', detail: p.ok ? '已就绪' : '' }))
+      const activeLogRow = (setupState && Array.isArray(setupState.steps) ? setupState.steps : []).find((x) => x.id === setupLogId)
+
+      return h('div', { className: 'dc-onboard-wrap' },
+        h('div', { className: 'dc-hero' },
+          h('div', { className: 'dc-spread', style: { flexWrap: 'wrap', position: 'relative', zIndex: 1 } },
+            h('div', { className: 'dc-hero-top' },
+              h('div', { className: 'dc-avatar', 'aria-hidden': true }, h(Icon, { name: 'spark', size: 28 })),
+              h('div', null,
+                h('h1', null, '欢迎使用陪伴套件 · 新手快速上手'),
+                h('p', null, '建议先完成第 ① 步（核心依赖）和第 ② 步（绑定 QQ 或 绑定 B站）；第 ③ 步人格和第 ④ 步语音均为可选项，随时可改。'))),
+            h('div', { className: 'dc-row' },
+              h(Btn, { icon: 'spark', onClick: onCyclePreset }, '主题：' + currentPresetName),
+              h(Btn, { kind: 'ghost', onClick: onSkip }, '跳过引导')))),
+
+        h('div', { className: 'dc-onboard-steps', role: 'tablist', 'aria-label': '新手配置步骤' },
+          stepsMeta.map((s) => h('button', {
+            key: s.idx, type: 'button', role: 'tab', 'aria-selected': wizardStep === s.idx ? 'true' : 'false',
+            className: 'dc-onboard-tab', 'data-active': wizardStep === s.idx ? '' : undefined, 'data-done': s.done ? '' : undefined,
+            onClick: () => setWizardStep(s.idx),
+          },
+            h('div', { className: 'dc-spread', style: { marginBottom: '4px' } },
+              h('span', { style: { fontWeight: 650, fontSize: '13px' } }, s.title),
+              h(Badge, { tone: s.done ? 'ok' : (s.req === '必配' ? 'warn' : 'neutral') }, s.done ? '已完成' : s.req)),
+            h('div', { className: 'dc-note', style: { fontSize: '11.5px' } }, s.sub)))),
+
+        wizardStep === 0 ? h(Card, {
+          title: '步骤 ① · 一键安装核心运行依赖（必配）',
+          sub: envOk ? '核心依赖已经全部就绪，可以直接进入下一步！' : '自动测速选最快国内镜像，安装 uv、B站 Python 环境、dashscope、ffmpeg 与 yt-dlp',
+          actions: h('div', { className: 'dc-row' },
+            h(Btn, { icon: 'save', kind: 'primary', disabled: busy['setup-all'] || (setupState && setupState.running), onClick: runAllSetup }, setupState && setupState.running ? '正在安装中…' : (envOk ? '重新检查/补装' : '一键安装全部核心依赖')),
+            h(Btn, { icon: 'refresh', onClick: loadSetup }, '刷新状态')),
+        },
+          envOk ? h('div', { className: 'dc-banner', 'data-tone': 'ok' }, '所有核心运行依赖均已就绪，点击下方「下一步」即可接通 QQ 或 B站。') : null,
+          setupRows.length ? h('div', { className: 'dc-stepgrid' }, setupRows.map((row, idx) => {
+            const state = row.state || 'pending'
+            const tone = state === 'ok' ? 'ok' : state === 'failed' ? 'warn' : 'neutral'
+            const text = state === 'ok' ? '就绪' : state === 'running' ? '安装中…' : state === 'failed' ? '失败' : state === 'skipped' ? '跳过' : '待安装'
+            return h('div', {
+              key: row.id, className: 'dc-stepcard', 'data-state': state, role: 'button', tabIndex: 0,
+              onClick: () => setSetupLogId(setupLogId === row.id ? '' : row.id),
+            },
+              h('div', { className: 'dc-step-name' }, (idx + 1) + '. ' + String(row.label || '').replace(/（.*?）/g, '')),
+              h('div', { className: 'dc-step-meta' }, h(Badge, { tone }, text), row.detail ? h('span', null, row.detail) : null))
+          })) : h('div', { className: 'dc-empty' }, '正在读取依赖状态…'),
+          activeLogRow ? h('pre', { className: 'dc-pre', style: { maxHeight: '190px', marginTop: '10px' } }, activeLogRow.log || activeLogRow.hint || activeLogRow.detail || '（暂无输出）') : null) : null,
+
+        wizardStep === 1 ? h(Card, {
+          title: '步骤 ② · 接通频道：绑定 QQ 或 绑定 B站（必配 · 完成任一即可）',
+          sub: 'QQ 负责私聊 / 群聊实时陪伴，B站 负责值守刷视频与私信互动；两个独立按钮，按需绑定其一或全绑',
+        },
+          channelOk ? h('div', { className: 'dc-banner', 'data-tone': 'ok' }, '已接通频道！可以继续绑定另一边，或直接点下方「下一步」。') : null,
+          h('div', { className: 'dc-grid two' },
+            h('div', { className: 'dc-block', style: { padding: '14px' }, 'data-on': qqReady ? '' : undefined },
+              h('div', { className: 'dc-spread', style: { marginBottom: '8px' } },
+                h('div', { className: 'dc-item-title' }, 'QQ 机器人通道'),
+                h(Badge, { tone: qqReady ? 'ok' : 'warn' }, qqReady ? '已连接' : '未绑定')),
+              h('div', { className: 'dc-note', style: { marginBottom: '10px' } }, '扫码绑定 QQ 机器人后，可在私聊或群里随时对话、斗图、发语音。'),
+              h(Btn, { icon: 'qr', kind: qqReady ? undefined : 'primary', disabled: busy['qq-qr'], onClick: qqBindRefresh }, busy['qq-qr'] ? '出码中…' : '绑定 QQ（扫码出码）'),
+              qqBindPanel),
+            h('div', { className: 'dc-block', style: { padding: '14px' }, 'data-on': biliLoggedIn ? '' : undefined },
+              h('div', { className: 'dc-spread', style: { marginBottom: '8px' } },
+                h('div', { className: 'dc-item-title' }, 'B站 专用小号'),
+                h(Badge, { tone: biliLoggedIn ? 'ok' : 'warn' }, biliLoggedIn ? '已登录' : '未登录')),
+              h('div', { className: 'dc-note', style: { marginBottom: '10px' } }, '用单独开的 B站 小号扫码登录（手机确认时勾选「记住我」），自动挑视频并私信互动。'),
+              h('div', { className: 'dc-row' },
+                h(Btn, { icon: 'qr', kind: biliLoggedIn ? undefined : 'primary', disabled: busy['bili-login'], onClick: biliLogin }, biliLoggedIn ? '重新扫码' : (loginQr ? '刷新二维码' : '绑定 B站（扫码登录）')),
+                qrStateText ? h('span', { className: 'dc-note' }, qrStateText) : null),
+              loginQr ? h('div', { className: 'dc-qr-wrap', 'data-stale': loginStale ? '' : undefined },
+                h('img', { className: 'dc-qr', src: loginQr, alt: 'B站 登录二维码' }),
+                loginStale ? h('div', { className: 'dc-qr-mask' }, loginState === 'expired' ? '已过期' : '出错了') : null) : null))) : null,
+
+        wizardStep === 2 ? h(Card, {
+          title: '步骤 ③ · 写一份角色人格（可选）',
+          sub: '决定 AI 的称呼、性格与说话风格；不写也可以直接跳过，后续随时在「人格」页补充',
+          actions: h(Btn, { icon: 'open', kind: 'primary', onClick: () => window.open(AIGENGTU_URL, '_blank', 'noopener') }, '去 aigengtu.com 找角色提示词 ↗'),
+        },
+          h('div', { className: 'dc-banner', 'data-tone': 'info' },
+            h('div', null,
+              '不知道怎么写人设？可以前往 ',
+              h('a', { href: AIGENGTU_URL, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--cy-cyan)', fontWeight: 650 } }, 'https://aigengtu.com/'),
+              ' 找到自己想要的角色对应提示词，复制后直接粘贴到下方并保存即可（本步为可选项，也可直接点下一步跳过）。')),
+          projects.length ? h('div', { style: { marginBottom: '10px' } },
+            h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-ob-proj' }, '目标工作区'),
+            h('select', { id: 'dc-ob-proj', className: 'dc-select', value: cwd, onChange: (e) => changeProject(e.target.value) },
+              projects.map((p) => h('option', { key: p.cwd, value: p.cwd }, (p.displayName || shortPath(p.cwd)) + ' — ' + p.cwd)))) : null,
+          h('textarea', {
+            className: 'dc-textarea', style: { minHeight: '160px' }, value: draft === null ? '' : draft, spellCheck: false,
+            placeholder: '粘贴从 https://aigengtu.com/ 找到的角色提示词，或直接写下你想要的语气、称呼与性格…（也可留空跳过）',
+            onChange: (e) => { setDraft(e.target.value); setDirty(true); draftRef.current.dirty = true; draftRef.current.text = e.target.value },
+          }),
+          h('div', { className: 'dc-row', style: { marginTop: '10px' } },
+            h(Btn, { icon: 'save', kind: 'primary', disabled: busy.save || !hasDraft || cwd === '', onClick: savePersona }, busy.save ? '保存中…' : (dirty ? '保存人格' : '保存')),
+            h(Btn, { icon: 'spark', disabled: busy.create || cwd === '', onClick: () => createPersona(false) }, '按内置模板生成'),
+            h(Btn, { icon: 'open', onClick: () => window.open(AIGENGTU_URL, '_blank', 'noopener') }, '打开 aigengtu.com'),
+            h('span', { className: 'dc-note', style: { marginLeft: 'auto' } }, '字数：' + String((draft || '').length)))) : null,
+
+        wizardStep === 3 ? h(Card, {
+          title: '步骤 ④ · 语音设置（可选 · 默认只发送文字）',
+          sub: '默认不开启语音合成，不占显存/内存；你随时可以在「语音」页开启云端、本地 CUDA 开源大模型或 MCP',
+        },
+          h('div', { className: 'dc-banner', 'data-tone': 'info' }, '当前默认配置为「只发送文字」。这里还有更多语音选择：DeepSeek 官方云端语音（零配置）、阿里云百炼、本地 5 款 CUDA 开源大模型（样本克隆 / 写提示词），以及接入你电脑上本地 CUDA 训练语音模型的 MCP 接口。'),
+          h('div', { className: 'dc-grid' },
+            h('div', { className: 'dc-guide-step', 'data-done': (!ttsForm || ttsForm.provider === 'off') ? '' : undefined },
+              h('div', { className: 'dc-item-title' }, '只发送文字（默认）'),
+              h('div', { className: 'dc-note', style: { flex: 1 } }, '最轻量：只回复文字，语音页也会自动隐藏多余板块，保持清爽。'),
+              h(Btn, { kind: (!ttsForm || ttsForm.provider === 'off') ? 'primary' : undefined, disabled: busy.tts, onClick: () => quickPickVoice('off') }, (!ttsForm || ttsForm.provider === 'off') ? '当前已选' : '切回只发文字')),
+            h('div', { className: 'dc-guide-step', 'data-done': (ttsForm && ttsForm.provider === 'deepseek') ? '' : undefined },
+              h('div', { className: 'dc-item-title' }, 'DeepSeek 官方云端语音'),
+              h('div', { className: 'dc-note', style: { flex: 1 } }, '共用 DSH 已配好的 DeepSeek Key，零配置不占本地内存与显卡。'),
+              h(Btn, { kind: (ttsForm && ttsForm.provider === 'deepseek') ? 'primary' : undefined, disabled: busy.tts, onClick: () => quickPickVoice('deepseek') }, (ttsForm && ttsForm.provider === 'deepseek') ? '已启用云端语音' : '一键启用 DeepSeek 语音')),
+            h('div', { className: 'dc-guide-step' },
+              h('div', { className: 'dc-item-title' }, '本地 CUDA 大模型 / 自训 MCP'),
+              h('div', { className: 'dc-note', style: { flex: 1 } }, '支持 5 款开源模型自动匹配 CUDA 轮子、样本克隆 / 写提示词与本地自训 MCP 接入。'),
+              h(Btn, { icon: 'spark', onClick: () => onFinish('voice') }, '进入后直接去配置语音')))) : null,
+
+        h(Card, null,
+          h('div', { className: 'dc-spread', style: { flexWrap: 'wrap' } },
+            h('div', { className: 'dc-row' },
+              h(Btn, { disabled: wizardStep <= 0, onClick: () => setWizardStep(Math.max(0, wizardStep - 1)) }, '上一步'),
+              wizardStep < 3 ? h(Btn, { kind: 'primary', onClick: () => setWizardStep(Math.min(3, wizardStep + 1)) }, '下一步') : null,
+              h('span', { className: 'dc-note' }, `必配进度：${(envOk ? 1 : 0) + (channelOk ? 1 : 0)} / 2`)),
+            h('div', { className: 'dc-row' },
+              requiredDone
+                ? h(Btn, { icon: 'check', kind: 'primary', disabled: busy['ui-save'], onClick: () => onFinish('home') }, '完成新手引导，进入主界面')
+                : h('div', { className: 'dc-row' },
+                  h(Btn, { icon: 'spark', kind: 'primary', onClick: () => setWizardStep(firstMissingRequired >= 0 ? firstMissingRequired : 0) }, !envOk ? '去完成步骤 ①（核心依赖）' : '去完成步骤 ②（绑定 QQ / B站）'),
+                  h(Btn, { kind: 'ghost', disabled: busy['ui-save'], onClick: onSkip }, '先跳过，稍后在「环境」页继续'))))))
     }
 
     /** B站 页里的「QQ 分享视频」卡片：分镜插件、yt-dlp、高清登录开关、最近一张卡片。 */
@@ -779,7 +1346,7 @@ window.__ModuleLoader__.load({
       const [voiceNote, setVoiceNote] = useState('')
       const [playing, setPlaying] = useState(false)
       const [ttsProbe, setTtsProbe] = useState(null)
-      const [localTts, setLocalTts] = useState(null)
+      const [localHub, setLocalHub] = useState(null)
       const [localLogOpen, setLocalLogOpen] = useState(false)
       // 视频分镜 / QQ 分享卡片
       const [videoInfo, setVideoInfo] = useState(null)
@@ -797,11 +1364,24 @@ window.__ModuleLoader__.load({
       const [memeFolderOpened, setMemeFolderOpened] = useState(false)
       const [memeBatch, setMemeBatch] = useState(null)
       const [memePrompt, setMemePrompt] = useState('')
+      const [memePromptOpen, setMemePromptOpen] = useState(false)
+      const [memeLimit, setMemeLimit] = useState(6)
       const [doctor, setDoctor] = useState(null)
+      // 液态玻璃外观与首次独立引导页状态
+      const [uiTheme, setUiTheme] = useState(DEFAULT_THEME)
+      const [themeDirty, setThemeDirty] = useState(false)
+      const [onboardingDone, setOnboardingDone] = useState(null)
+      const [showWizard, setShowWizard] = useState(false)
+      const [wizardStep, setWizardStep] = useState(0)
+      // 本地 CUDA 语音双向 MCP 与自训模型状态
+      const [mcpInfo, setMcpInfo] = useState(null)
+      const [mcpProbe, setMcpProbe] = useState(null)
+      const [customModels, setCustomModels] = useState([])
       const sessionsSnap = useServiceList('sessions')
       const workspacesSnap = useServiceList('workspaces')
       const alive = useRef(true)
       const draftRef = useRef({ dirty: false, text: null })
+      const themeDirtyRef = useRef(false)
       const audioRef = useRef(null)
       const audioUrlRef = useRef('')
       const toastTimer = useRef(null)
@@ -810,6 +1390,7 @@ window.__ModuleLoader__.load({
       const loadSeq = useRef(0)
       const appliedSeq = useRef(0)
       const polling = useRef(false)
+      const wizardOpen = Boolean(showWizard || (loaded && onboardingDone === false))
 
       cwdRef.current = cwd
 
@@ -888,12 +1469,24 @@ window.__ModuleLoader__.load({
         } catch (error) { if (alive.current) setTtsError(errText(error)) }
       }, [])
 
-      const loadLocalTts = useCallback(async () => {
-        try { const d = await get(CC + '/tts/local'); if (alive.current) setLocalTts(d) } catch { /* 旧宿主没有这个接口 */ }
+      const loadLocalHub = useCallback(async (refreshHw = false) => {
+        try {
+          const d = await get(CC + '/tts/engines' + (refreshHw ? '?refresh=1' : ''))
+          if (alive.current && d) setLocalHub(d)
+        } catch { /* 旧宿主没有这个接口 */ }
       }, [])
 
       const loadVoices = useCallback(async () => {
         try { const d = await get(CC + '/voices'); if (alive.current) setVoiceList(d) } catch { /* 旧宿主没有这个接口 */ }
+      }, [])
+
+      const loadMcpInfo = useCallback(async () => {
+        try {
+          const d = await get(CC + '/tts/mcp/info')
+          if (!alive.current || !d) return
+          setMcpInfo(d)
+          if (Array.isArray(d.customModels)) setCustomModels(d.customModels)
+        } catch { /* 旧宿主没有这个接口 */ }
       }, [])
 
       const loadVideo = useCallback(async () => {
@@ -969,10 +1562,11 @@ window.__ModuleLoader__.load({
 
       const saveRoundModel = useCallback(() => runBusy('round-model', async () => {
         try {
-          biliPatch({ roundProvider: roundPick.provider, roundModel: roundPick.model })
+          await post(BILI + '/config', { roundProvider: roundPick.provider, roundModel: roundPick.model })
+          await load()
           say('B站 值班模型已保存', 'ok')
         } catch (error) { say('保存失败：' + errText(error), 'err') }
-      }), [runBusy, roundPick, say])
+      }), [runBusy, roundPick, load, say])
 
       const runAllSetup = useCallback(() => runBusy('setup-all', async () => {
         try {
@@ -1139,9 +1733,27 @@ window.__ModuleLoader__.load({
 
       useEffect(() => { loadTts(); loadMeme() }, [loadTts, loadMeme])
 
+      // 同步服务端持久化的外观主题与新手引导状态（用户正在调滑块时不被轮询覆盖）
+      useEffect(() => {
+        const ui = mem && mem.ui ? mem.ui : null
+        if (!ui) return
+        setOnboardingDone((prev) => (prev === null ? ui.onboardingDone === true : prev))
+        if (ui.theme && !themeDirtyRef.current) {
+          setUiTheme((prev) => ({ ...prev, ...ui.theme }))
+        }
+      }, [mem])
+
+      // 独立首次引导页打开时加载核心依赖与视频检测状态
+      useEffect(() => {
+        if (!wizardOpen) return
+        loadSetup()
+        loadVideo()
+        loadTts()
+      }, [wizardOpen, loadSetup, loadVideo, loadTts])
+
       // 只在这几个页签打开时才拉重数据（表情包索引、环境体检），平时不跑。
       useEffect(() => {
-        if (tab === 'voice') { loadTts(); loadLocalTts(); loadVoices() }
+        if (tab === 'voice') { loadTts(); loadLocalHub(false); loadVoices(); loadMcpInfo() }
         if (tab === 'bili' || tab === 'home') loadVideo()
         if (tab === 'chat') loadChats()
         if (tab === 'meme') { loadMeme(); loadMemeView({}); loadMemeFolders() }
@@ -1149,24 +1761,25 @@ window.__ModuleLoader__.load({
         if (tab === 'bili' || tab === 'chat') { loadModels() }
         if (tab === 'chat') loadModelCaps()
         if (tab === 'chat') loadGlobalModel()
-      }, [tab, loadTts, loadLocalTts, loadVoices, loadVideo, loadMeme, loadMemeView, loadMemeFolders, loadChats, checkDoctor, loadSetup, loadModels, loadModelCaps, loadGlobalModel])
+      }, [tab, loadTts, loadLocalHub, loadVoices, loadMcpInfo, loadVideo, loadMeme, loadMemeView, loadMemeFolders, loadChats, checkDoctor, loadSetup, loadModels, loadModelCaps, loadGlobalModel])
 
-      // 一键安装在跑：每 2 秒拉一次进度（只在「环境」页开着时）。
+      // 一键安装在跑：每 2 秒拉一次进度（「环境」页或独立引导页开着时）。
       const setupRunning = Boolean(setupState && setupState.running)
       useEffect(() => {
-        if (!setupRunning || tab !== 'doctor') return undefined
+        if (!setupRunning || (tab !== 'doctor' && !wizardOpen)) return undefined
         const timer = setInterval(() => { if (!document.hidden) loadSetup() }, 2000)
         return () => clearInterval(timer)
-      }, [setupRunning, tab, loadSetup])
+      }, [setupRunning, tab, wizardOpen, loadSetup])
 
-      // 本地 Qwen3-TTS 在装 / 在启动时，语音页每 3 秒看一次进度；停下来就不再轮询。
-      const localBusy = Boolean(localTts && ((localTts.install && localTts.install.state === 'running')
-        || (localTts.server && ['starting', 'loading', 'stopping'].includes(localTts.server.state))))
+      // 任意本地语音引擎在装 / 在启动时，语音页每 3 秒看一次进度；停下来就不再轮询。
+      const localBusy = Boolean(localHub && localHub.engines && Object.values(localHub.engines).some((e) =>
+        (e && e.install && e.install.state === 'running')
+        || (e && e.server && ['starting', 'loading', 'stopping'].includes(e.server.state))))
       useEffect(() => {
         if (tab !== 'voice' || !localBusy) return undefined
-        const timer = setInterval(() => { if (!document.hidden) loadLocalTts() }, 3000)
+        const timer = setInterval(() => { if (!document.hidden) loadLocalHub(false) }, 3000)
         return () => clearInterval(timer)
-      }, [tab, localBusy, loadLocalTts])
+      }, [tab, localBusy, loadLocalHub])
 
       // 首次拿到当前项目目录
       useEffect(() => {
@@ -1190,8 +1803,10 @@ window.__ModuleLoader__.load({
         if (!tts || ttsForm !== null) return
         const form = {}
         for (const key of TTS_FORM_KEYS) form[key] = tts[key] === undefined || tts[key] === null ? '' : tts[key]
-        form.provider = tts.provider || 'dashscope'
+        form.provider = tts.provider || 'off'
         form.language = tts.language || 'Chinese'
+        form.localVoiceMode = tts.localVoiceMode === 'prompt' ? 'prompt' : 'clone'
+        form.mcpTransport = tts.mcpTransport === 'stdio' ? 'stdio' : 'http'
         setTtsForm(form)
       }, [tts, ttsForm])
 
@@ -1355,24 +1970,22 @@ window.__ModuleLoader__.load({
         })
       }, [runBusy, cwd, load, say])
 
-      const bindQq = useCallback(() => bindQqChat(selectedChat, bindPeer), [bindQqChat, selectedChat, bindPeer])
+      const unbindQqPeer = useCallback((peerKey) => runBusy('qq', async () => {
+        try {
+          await post(AG + '/qq/unbind', peerKey ? { peerKey } : {})
+          say('已解除 QQ 绑定', 'ok')
+          await load()
+        } catch (error) { say('解绑失败：' + errText(error), 'err') }
+      }), [runBusy, load, say])
+
+      const biliPatch = useCallback(async (patch) => {
+        try { await post(BILI + '/config', patch); await load(); return true } catch (error) { say('保存失败：' + errText(error), 'err'); return false }
+      }, [load, say])
 
       const toggleChat = useCallback((id) => {
         setSelectedChat(id)
         setExpandedChats((prev) => ({ ...(prev || {}), [id]: !(prev && prev[id]) }))
       }, [])
-
-      const unbindQq = useCallback(() => runBusy('qq', async () => {
-        try {
-          await post(AG + '/qq/unbind', bindPeer ? { peerKey: bindPeer } : {})
-          say('已解除 QQ 绑定', 'ok')
-          await load()
-        } catch (error) { say('解绑失败：' + errText(error), 'err') }
-      }), [runBusy, load, say, bindPeer])
-
-      const biliPatch = useCallback(async (patch) => {
-        try { await post(BILI + '/config', patch); await load() } catch (error) { say('保存失败：' + errText(error), 'err') }
-      }, [load, say])
 
       const biliRun = useCallback(() => runBusy('bili-run', async () => {
         try {
@@ -1414,16 +2027,16 @@ window.__ModuleLoader__.load({
         try { await post('/qqbot/im-qqbot/bind/refresh', {}); await refreshQqBind() } catch (error) { say('出码失败：' + errText(error), 'err') }
       }), [runBusy, refreshQqBind, say])
 
-      // QQ 机器人扫码时：只在「对话与 QQ」页、页面可见时每 3 秒看一次状态，扫完 / 失败就停。
+      // QQ 机器人扫码时：在「对话与 QQ」页或独立引导页可见时每 3 秒看一次状态，扫完 / 失败就停。
       const qqPhase = qqBind && qqBind.phase ? qqBind.phase : ''
       useEffect(() => {
-        if (tab !== 'chat' || !(qqPhase === 'starting' || qqPhase === 'waiting' || qqPhase === 'saving')) return undefined
+        if ((tab !== 'chat' && !wizardOpen) || !(qqPhase === 'starting' || qqPhase === 'waiting' || qqPhase === 'saving')) return undefined
         const timer = setInterval(() => { if (!document.hidden) refreshQqBind() }, 3000)
         return () => clearInterval(timer)
-      }, [tab, qqPhase, refreshQqBind])
+      }, [tab, wizardOpen, qqPhase, refreshQqBind])
 
-      const saveTts = useCallback((extra) => {
-        if (!ttsForm) return undefined
+      const saveTts = useCallback((extra, { silent = false } = {}) => {
+        if (!ttsForm) return Promise.resolve(false)
         return runBusy('tts', async () => {
           try {
             const body = { ...ttsForm, ...(extra || {}) }
@@ -1431,8 +2044,9 @@ window.__ModuleLoader__.load({
             const r = await post(CC + '/tts/config', body)
             if (r && r.config && alive.current) setTts(r.config)
             setTtsKey('')
-            say('语音设置已保存', 'ok')
-          } catch (error) { say('保存失败：' + errText(error), 'err') }
+            if (!silent) say('语音设置已保存', 'ok')
+            return true
+          } catch (error) { say('保存失败：' + errText(error), 'err'); return false }
         })
       }, [runBusy, ttsForm, ttsKey, say])
 
@@ -1442,10 +2056,15 @@ window.__ModuleLoader__.load({
         setVoiceNote('已停止')
       }, [stopAudio])
 
-      const speak = useCallback(async () => {
-        const text = String(voiceText || '').trim()
-        if (text === '') { say('先写一段要读的文字', 'err'); return }
+      const speak = useCallback(async (saveFirst = false) => {
+        const raw = String(voiceText || '').trim()
+        const text = raw || '你好呀，这是语音测试，听听现在的声音自然吗？'
+        if (!raw) setVoiceText(text)
         if (voiceBusy) return
+        if (saveFirst && ttsForm) {
+          const ok = await saveTts({}, { silent: true })
+          if (!ok) return
+        }
         setVoiceBusy('1')
         setVoiceNote('')
         stopAudio()
@@ -1479,7 +2098,7 @@ window.__ModuleLoader__.load({
           setVoiceNote('')
           say('朗读失败：' + errText(error), 'err')
         } finally { if (alive.current) setVoiceBusy('') }
-      }, [voiceText, voiceBusy, say, stopAudio])
+      }, [voiceText, voiceBusy, ttsForm, saveTts, say, stopAudio])
 
       const speakToQq = useCallback(async () => {
         const text = String(voiceText || '').trim()
@@ -1542,6 +2161,7 @@ window.__ModuleLoader__.load({
           dataBase64: memeUpload.dataBase64,
         }, memeQs)
         const done = (r) => {
+          if (!r || !r.ok) return
           if (alive.current) setMemeUpload({ fileName: '', dataBase64: '', tag: '', caption: '', keywords: '' })
           // 内置图库上传会自动落到「我的收藏」：跟过去，不然刚传的图在当前图库里看不到
           if (r && r.message && String(r.message).includes('我的收藏')) {
@@ -1618,7 +2238,7 @@ window.__ModuleLoader__.load({
           const tags = (d && d.tags) || (memeView && memeView.tags) || []
           setMemePrompt(buildMemePrompt({ paths: addedPaths, tags }))
           const batch = count >= 5 || (memeFolderOpened && count >= 2)
-          if (batch) setMemeBatch({ count, paths: addedPaths, at: Date.now() })
+          if (batch) { setMemeBatch({ count, paths: addedPaths, at: Date.now() }); setMemePromptOpen(true) }
           setMemeFolderOpened(false)
         } catch (error) { say('扫描失败：' + errText(error), 'err') }
       }), [meme, memeView, memeFolderOpened, loadMeme, loadMemeView, say])
@@ -1628,11 +2248,33 @@ window.__ModuleLoader__.load({
         setTtsForm((form) => ({
           ...(form || {}),
           provider: id,
+          ...(!PROMPT_CAPABLE_LOCAL_IDS.includes(id) && CLONE_LOCAL_IDS.includes(id) ? { localVoiceMode: 'clone' } : {}),
           ...(preset ? { baseUrl: preset.baseUrl, model: preset.model, voice: preset.voice, language: preset.language } : {}),
         }))
       }, [tts])
 
-      const editTts = useCallback((key, value) => setTtsForm((form) => ({ ...(form || {}), [key]: value })), [])
+      const editTts = useCallback((key, value) => setTtsForm((form) => {
+        const next = { ...(form || {}), [key]: value }
+        if (['qwenModel', 'qwenSource', 'qwenDevice', 'qwenPort', 'qwenHost', 'qwenAutoStart'].includes(key)) {
+          const map = { qwenModel: 'model', qwenSource: 'source', qwenDevice: 'device', qwenPort: 'port', qwenHost: 'host', qwenAutoStart: 'autoStart' }
+          const cur = (next.localEngines && next.localEngines['qwen3-local']) || {}
+          next.localEngines = { ...(next.localEngines || {}), 'qwen3-local': { ...cur, [map[key]]: value } }
+        }
+        return next
+      }), [])
+
+      const editLocalEngine = useCallback((engineId, key, value) => setTtsForm((form) => {
+        const f = form || {}
+        const all = (f.localEngines && typeof f.localEngines === 'object') ? f.localEngines : {}
+        const cur = all[engineId] || {}
+        const next = { ...f, localEngines: { ...all, [engineId]: { ...cur, [key]: value } } }
+        if (engineId === 'qwen3-local') {
+          const rev = { model: 'qwenModel', source: 'qwenSource', device: 'qwenDevice', port: 'qwenPort', host: 'qwenHost', autoStart: 'qwenAutoStart' }
+          if (rev[key]) next[rev[key]] = value
+        }
+        if (key === 'model' && f.provider === engineId) next.model = value
+        return next
+      }), [])
 
       const testTts = useCallback(() => runBusy('tts-test', async () => {
         setTtsProbe(null)
@@ -1642,20 +2284,6 @@ window.__ModuleLoader__.load({
         } catch (error) { if (alive.current) setTtsProbe({ ok: false, detail: errText(error) }) }
       }), [runBusy, ttsForm])
 
-      const localAction = useCallback((action) => runBusy('local-' + action, async () => {
-        try {
-          // 先把表单存了：启动 / 安装用的是保存后的模型、端口、设备
-          if (ttsForm && (action === 'start' || action === 'install')) {
-            const saved = await post(CC + '/tts/config', { ...ttsForm })
-            if (saved && saved.config && alive.current) setTts(saved.config)
-          }
-          const r = await post(CC + '/tts/local/' + action, action === 'install' ? { device: ttsForm && ttsForm.qwenDevice, pipIndex: ttsForm && ttsForm.pipIndex } : {})
-          if (r && r.ok === false) say(String(r.error || '操作失败'), 'err')
-          else say(action === 'install' ? '开始安装（几分钟到几十分钟，看网速）' : action === 'start' ? '开始启动；第一次要下载模型，会比较久' : '已停止', 'ok')
-        } catch (error) { say(errText(error), 'err') }
-        await loadLocalTts()
-      }), [runBusy, ttsForm, say, loadLocalTts])
-
       // 保存后的 TTS 配置回来时，表单也跟着换（模型 / 声音可能被「用这个声音」改了）
       const adoptTts = useCallback((config) => {
         if (!config || !alive.current) return
@@ -1664,6 +2292,96 @@ window.__ModuleLoader__.load({
         for (const key of TTS_FORM_KEYS) form[key] = config[key] === undefined || config[key] === null ? '' : config[key]
         setTtsForm(form)
       }, [])
+
+      const engineInstall = useCallback((engineId) => runBusy('eng-install', async () => {
+        try {
+          if (ttsForm) {
+            const saved = await post(CC + '/tts/config', { ...ttsForm })
+            if (saved && saved.config && alive.current) setTts(saved.config)
+          }
+          const eng = (ttsForm && ttsForm.localEngines && ttsForm.localEngines[engineId]) || {}
+          const r = await post(CC + '/tts/engines/install', {
+            engine: engineId,
+            device: eng.device || 'auto',
+            cudaTag: eng.cudaTag || 'auto',
+            model: eng.model || '',
+            source: eng.source || 'modelscope',
+            pipIndex: (ttsForm && ttsForm.pipIndex) || '',
+          })
+          if (r && r.ok === false) say(String(r.error || '安装启动失败'), 'err')
+          else { setLocalLogOpen(true); say('已开始自动安装环境与匹配的 PyTorch CUDA 轮子，可展开日志实时查看进度', 'ok') }
+        } catch (error) { say(errText(error), 'err') }
+        await loadLocalHub(false)
+      }), [runBusy, ttsForm, say, loadLocalHub])
+
+      const engineCancel = useCallback((engineId) => runBusy('eng-cancel', async () => {
+        try {
+          await post(CC + '/tts/engines/cancel', { engine: engineId })
+          say('已取消安装', 'ok')
+        } catch (error) { say(errText(error), 'err') }
+        await loadLocalHub(false)
+      }), [runBusy, say, loadLocalHub])
+
+      const engineStart = useCallback((engineId) => runBusy('eng-start', async () => {
+        try {
+          if (ttsForm) {
+            const saved = await post(CC + '/tts/config', { ...ttsForm })
+            if (saved && saved.config && alive.current) setTts(saved.config)
+          }
+          const eng = (ttsForm && ttsForm.localEngines && ttsForm.localEngines[engineId]) || {}
+          const r = await post(CC + '/tts/engines/start', {
+            engine: engineId,
+            model: eng.model || '',
+            source: eng.source || 'modelscope',
+            device: eng.device || 'auto',
+            port: eng.port,
+            host: eng.host || '127.0.0.1',
+            autoStart: eng.autoStart === true,
+          })
+          if (r && r.ok === false) say(String(r.error || '启动失败'), 'err')
+          else {
+            if (r && r.config) adoptTts(r.config)
+            say('已启动服务；首次加载需要下载权重，请看状态条或日志', 'ok')
+          }
+        } catch (error) { say(errText(error), 'err') }
+        await loadLocalHub(false)
+      }), [runBusy, ttsForm, say, loadLocalHub, adoptTts])
+
+      const engineStop = useCallback((engineId) => runBusy('eng-stop', async () => {
+        try {
+          await post(CC + '/tts/engines/stop', { engine: engineId })
+          say('服务已停止，显存/内存已释放', 'ok')
+        } catch (error) { say(errText(error), 'err') }
+        await loadLocalHub(false)
+      }), [runBusy, say, loadLocalHub])
+
+      const refreshHardware = useCallback(() => runBusy('hw-refresh', async () => {
+        await loadLocalHub(true)
+        say('已重新体检本机显卡与 CUDA 环境', 'ok')
+      }), [runBusy, loadLocalHub, say])
+
+      const applyBestVoice = useCallback(() => runBusy('apply-best', async () => {
+        const hw = localHub && localHub.hardware
+        const best = hw && hw.bestChoice
+        if (!best) return
+        const target = best.provider || 'deepseek'
+        const suit = hw.engines && hw.engines[target]
+        const preset = (tts && Array.isArray(tts.presets) ? tts.presets : []).find((x) => x.id === target)
+        const patch = {
+          provider: target,
+          ...(preset ? { baseUrl: preset.baseUrl, model: preset.model, voice: preset.voice, language: preset.language } : {}),
+          ...(suit && MANAGED_LOCAL_IDS.includes(target) ? {
+            model: suit.recommendedModel || (preset && preset.model) || '',
+            ...(target === 'qwen3-local' ? { qwenModel: suit.recommendedModel, qwenDevice: suit.recommendedDevice || 'auto' } : {}),
+            localEngines: { [target]: { model: suit.recommendedModel, device: suit.recommendedDevice || 'auto', cudaTag: 'auto', source: 'modelscope' } },
+          } : {}),
+        }
+        try {
+          const r = await post(CC + '/tts/config', patch)
+          if (r && r.config) adoptTts(r.config)
+          say('已切到推荐方案：' + best.title, 'ok')
+        } catch (error) { say('应用推荐方案失败：' + errText(error), 'err') }
+      }), [runBusy, localHub, tts, adoptTts, say])
 
       const createVoice = useCallback(({ name, refText, language, file }) => runBusy('voice-create', async () => {
         try {
@@ -1696,6 +2414,138 @@ window.__ModuleLoader__.load({
           } catch (error) { say(errText(error), 'err') }
         })
       }, [runBusy, adoptTts, loadVoices, say])
+
+      // 外观与首次引导持久化
+      const saveUi = useCallback((patch, { silent = false } = {}) => runBusy('ui-save', async () => {
+        try {
+          const r = await post(CC + '/ui', patch)
+          if (r && r.ui && alive.current) {
+            if (r.ui.theme) { setUiTheme((prev) => ({ ...prev, ...r.ui.theme })); themeDirtyRef.current = false; setThemeDirty(false) }
+            if (typeof r.ui.onboardingDone === 'boolean') setOnboardingDone(r.ui.onboardingDone)
+          }
+          if (!silent) say('外观设置已保存', 'ok')
+          return true
+        } catch (error) { say('保存失败：' + errText(error), 'err'); return false }
+      }), [runBusy, say])
+
+      const patchTheme = useCallback((patch) => {
+        themeDirtyRef.current = true
+        setThemeDirty(true)
+        setUiTheme((prev) => ({ ...prev, ...patch }))
+      }, [])
+
+      const pickThemePreset = useCallback((presetId) => {
+        const p = THEME_PRESETS[presetId]
+        if (!p) return
+        themeDirtyRef.current = true
+        setThemeDirty(true)
+        setUiTheme({ preset: p.id, ...p.defaults })
+      }, [])
+
+      const resetThemePreset = useCallback(() => {
+        const p = THEME_PRESETS[uiTheme.preset] || THEME_PRESETS['cyber-mint']
+        themeDirtyRef.current = true
+        setThemeDirty(true)
+        setUiTheme({ preset: p.id, ...p.defaults })
+      }, [uiTheme.preset])
+
+      const resetThemeDefault = useCallback(() => {
+        themeDirtyRef.current = true
+        setThemeDirty(true)
+        setUiTheme({ ...DEFAULT_THEME })
+      }, [])
+
+      const cycleThemePreset = useCallback(() => {
+        const ids = Object.keys(THEME_PRESETS)
+        const idx = Math.max(0, ids.indexOf(uiTheme.preset))
+        const next = THEME_PRESETS[ids[(idx + 1) % ids.length]]
+        const nextTheme = { preset: next.id, ...next.defaults }
+        setUiTheme(nextTheme)
+        themeDirtyRef.current = false
+        setThemeDirty(false)
+        void post(CC + '/ui', { theme: nextTheme }).catch(() => {})
+      }, [uiTheme.preset])
+
+      const finishOnboarding = useCallback((targetTab = 'home') => {
+        setOnboardingDone(true)
+        setShowWizard(false)
+        if (targetTab) setTab(targetTab)
+        void saveUi({ onboardingDone: true, theme: uiTheme }, { silent: true })
+      }, [saveUi, uiTheme])
+
+      const quickPickVoice = useCallback((providerId) => runBusy('tts', async () => {
+        try {
+          const preset = (tts && Array.isArray(tts.presets) ? tts.presets : []).find((x) => x.id === providerId)
+          const patch = {
+            provider: providerId,
+            ...(preset ? { baseUrl: preset.baseUrl, model: preset.model, voice: preset.voice, language: preset.language } : {}),
+          }
+          const r = await post(CC + '/tts/config', patch)
+          if (r && r.config) adoptTts(r.config)
+          say(providerId === 'off' ? '已设为：只发送文字（默认）' : '已切换语音方案：' + ((preset && preset.name) || providerId), 'ok')
+        } catch (error) { say('切换失败：' + errText(error), 'err') }
+      }), [runBusy, tts, adoptTts, say])
+
+      const probeMcpTools = useCallback(() => runBusy('mcp-probe', async () => {
+        setMcpProbe(null)
+        try {
+          const r = await post(CC + '/tts/mcp/probe', {
+            mcpTransport: (ttsForm && ttsForm.mcpTransport) || 'http',
+            mcpUrl: (ttsForm && ttsForm.mcpUrl) || '',
+            mcpCommand: (ttsForm && ttsForm.mcpCommand) || '',
+            mcpArgs: (ttsForm && ttsForm.mcpArgs) || '',
+            mcpCwd: (ttsForm && ttsForm.mcpCwd) || '',
+          })
+          if (alive.current) {
+            setMcpProbe(r)
+            if (r && r.ok && Array.isArray(r.tools) && r.tools.length && ttsForm && !ttsForm.mcpTool) {
+              const best = r.tools.find((t) => /tts|synth|speak|voice/i.test(t.name)) || r.tools[0]
+              if (best && best.name) editTts('mcpTool', best.name)
+            }
+          }
+        } catch (error) { if (alive.current) setMcpProbe({ ok: false, error: errText(error), tools: [] }) }
+      }), [runBusy, ttsForm, editTts])
+
+      const registerCustomModel = useCallback((modelInput) => runBusy('cm-add', async () => {
+        try {
+          const r = await post(CC + '/tts/custom-models', modelInput)
+          if (r && r.ok && alive.current) {
+            setCustomModels(Array.isArray(r.models) ? r.models : [])
+            say('已注册本地 CUDA 模型：' + ((r.model && r.model.name) || modelInput.id), 'ok')
+            return true
+          }
+          say('注册失败：' + String((r && r.error) || '未知'), 'err')
+          return false
+        } catch (error) { say('注册失败：' + errText(error), 'err'); return false }
+      }), [runBusy, say])
+
+      const deleteCustomModel = useCallback((id) => runBusy('cm-del', async () => {
+        try {
+          const r = await post(CC + '/tts/custom-models/delete', { id })
+          if (r && r.ok && alive.current) {
+            setCustomModels(Array.isArray(r.models) ? r.models : [])
+            say('已删除自定义模型：' + id, 'ok')
+          }
+        } catch (error) { say('删除失败：' + errText(error), 'err') }
+      }), [runBusy, say])
+
+      const selectCustomModel = useCallback((m) => runBusy('tts', async () => {
+        if (!m) return
+        try {
+          const patch = {
+            provider: m.engine || 'gpt-sovits',
+            customModelId: m.id,
+            localVoiceMode: 'clone',
+            ...(m.baseUrl ? (m.engine === 'mcp-local' ? { mcpUrl: m.baseUrl, mcpTransport: 'http' } : { baseUrl: m.baseUrl }) : {}),
+            ...(m.refAudio ? { refAudio: m.refAudio } : {}),
+            ...(m.refText ? { refText: m.refText } : {}),
+            ...(m.checkpointDir && MANAGED_LOCAL_IDS.includes(m.engine) ? { model: m.checkpointDir, ...(m.engine === 'qwen3-local' ? { qwenModel: m.checkpointDir } : {}), localEngines: { [m.engine]: { model: m.checkpointDir } } } : {}),
+          }
+          const r = await post(CC + '/tts/config', patch)
+          if (r && r.config) adoptTts(r.config)
+          say('已选用本地 CUDA 自训模型：' + (m.name || m.id), 'ok')
+        } catch (error) { say('切换失败：' + errText(error), 'err') }
+      }), [runBusy, adoptTts, say])
 
       const setVideoLogin = useCallback((on) => runBusy('video-login', async () => {
         try {
@@ -1784,7 +2634,7 @@ window.__ModuleLoader__.load({
 
       const tabs = [
         ['home', '总览'], ['persona', '人格'], ['chat', '对话与 QQ'], ['memory', '记忆'], ['bili', 'B站'],
-        ['meme', '表情包'], ['voice', '语音'], ['doctor', '环境'], ['about', '关于'],
+        ['meme', '表情包'], ['voice', '语音'], ['doctor', '环境'], ['appearance', '外观'], ['about', '关于'],
       ]
 
       // 左右方向键在页签间移动（标准 tablist 键盘行为）
@@ -1816,10 +2666,22 @@ window.__ModuleLoader__.load({
         }
         if (qqPhase === 'starting') return h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '正在生成绑定码…')
         if (qqPhase === 'saving') return h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '已扫码，正在保存凭据…')
-        if (qqPhase === 'failed') return h('div', { className: 'dc-banner', 'data-tone': 'err', style: { marginTop: '10px', marginBottom: 0 } }, '绑定失败：' + String(qqBind.reason || '未知原因') + '；点右上角重新扫码。')
+        if (qqPhase === 'failed') return h('div', { className: 'dc-banner', 'data-tone': 'err', style: { marginTop: '10px', marginBottom: 0 } }, '绑定失败：' + String(qqBind.reason || '未知原因') + '；点按钮重新扫码。')
         if (qqPhase === 'bound') return h('div', { className: 'dc-note', style: { marginTop: '8px' } }, 'QQ 机器人已绑定。')
-        return h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '需要绑定机器人时点右上角「扫码绑定机器人」。')
+        return h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '需要绑定机器人时点上方扫码按钮。')
       })()
+
+      // 新手 4 步进度计算（首次独立引导页 & 「环境」页常驻面板共用）
+      const envOk = Boolean(
+        (setupPlan && setupPlan.length > 0 && setupPlan.filter((x) => x.required).every((x) => x.ok))
+        || (mem && mem.bili && mem.bili.venvReady && videoInfo && videoInfo.ytdlp && videoInfo.ytdlp.found),
+      )
+      const qqReady = Boolean(boundSession || qqPhase === 'bound' || boundPeers.length > 0)
+      const channelOk = Boolean(qqReady || loggedIn)
+      const personaOk = Boolean(draft && String(draft).trim().length > 0)
+      const voiceOk = Boolean(tts && tts.enabled && tts.provider !== 'off')
+      const rootThemeStyle = themeStyleVars(uiTheme)
+      const currentPresetObj = THEME_PRESETS[uiTheme.preset] || THEME_PRESETS['cyber-mint']
 
       // 网关补丁这次启动刚打上 / 刚升级：要重启一次 DSH 才加载到（不然 QQ 卡片、会话分开都还是旧行为）
       const patchNotice = mem && mem.qqbotPatch && mem.qqbotPatch.changed
@@ -1829,22 +2691,41 @@ window.__ModuleLoader__.load({
         ? h('div', { className: 'dc-banner', role: 'status' }, '这些接口这次没响应，页面上对应的数据可能是旧的或空的：' + loadErrors.join('、') + '。缺插件看「环境」页；刚装的需要刷新或重启 DSH。')
         : null
 
-      return h('div', { className: 'dc-root' },
+      // 首次打开（或从「环境」页重新打开）时以独立向导页展示 4 步引导
+      if (wizardOpen) {
+        return h('div', { className: 'dc-root', 'data-theme': uiTheme.preset, style: rootThemeStyle },
+          h(OnboardingView, {
+            wizardStep, setWizardStep, envOk, channelOk, personaOk, voiceOk, qqReady, biliLoggedIn: loggedIn,
+            setupPlan, setupState, setupLogId, setSetupLogId, runAllSetup, loadSetup,
+            qqBind, qqBindPanel, qqBindRefresh, loginQr, loginState, qrStateText, loginStale, biliLogin,
+            projects, cwd, changeProject, draft, setDraft, setDirty, draftRef, dirty, hasDraft, savePersona, createPersona,
+            tts, ttsForm, quickPickVoice, busy,
+            onFinish: (targetTab) => finishOnboarding(targetTab || 'home'),
+            onSkip: () => finishOnboarding('home'),
+            onCyclePreset: cycleThemePreset,
+            currentPresetName: currentPresetObj.name.split(' · ')[0],
+          }),
+          h('div', { 'aria-live': 'polite', 'aria-atomic': 'true' },
+            toast ? h('button', { type: 'button', className: 'dc-toast', 'data-tone': toast.tone || '', title: '点一下关掉', onClick: dismissToast }, toast.text) : null))
+      }
+
+      return h('div', { className: 'dc-root', 'data-theme': uiTheme.preset, style: rootThemeStyle },
         h('div', { className: 'dc-page' },
           h('div', { className: 'dc-hero' },
             h('div', { className: 'dc-hero-top' },
-              h('div', { className: 'dc-avatar', 'aria-hidden': true }, h(Icon, { name: 'leaf', size: 30 })),
+              h('div', { className: 'dc-avatar', 'aria-hidden': true }, h(Icon, { name: 'leaf', size: 28 })),
               h('div', null,
                 h('h1', null, 'dsh-chat-comprehension'),
-                h('p', null, '一个入口：局部人格 · QQ · 记忆 · B站 值班'))),
+                h('p', null, '一个入口：局部人格 · QQ · 记忆 · B站 · 表情包 · 语音'))),
             h('div', { className: 'dc-chips', role: 'list', 'aria-label': '状态' },
               statusChips.map((chip) => h('span', { key: chip.label, className: 'dc-chip', role: 'listitem' },
                 h('span', { className: 'dc-dot' + (chip.ok ? ' ok' : ''), 'aria-hidden': true }),
                 chip.label + '：', h('b', null, chip.value)))),
             h('div', { className: 'dc-hero-actions' },
-              h(Btn, { icon: 'play', disabled: !canRun, onClick: biliRun }, busy['bili-run'] ? '正在开跑…' : runLabel),
+              h(Btn, { icon: 'play', kind: 'primary', disabled: !canRun, onClick: biliRun }, busy['bili-run'] ? '正在开跑…' : runLabel),
               h(Btn, { icon: 'link', onClick: () => setTab('chat') }, '对话与 QQ'),
-              h(Btn, { icon: 'memory', onClick: () => setTab('memory') }, '看看记忆'))),
+              h(Btn, { icon: 'memory', onClick: () => setTab('memory') }, '看看记忆'),
+              h(Btn, { icon: 'spark', onClick: () => setTab('appearance') }, '外观设置'))),
 
           h('div', { className: 'dc-tabs', role: 'tablist', 'aria-label': '陪伴设置分页', onKeyDown: onTabKey },
             tabs.map(([id, label]) => h('button', {
@@ -1877,7 +2758,12 @@ window.__ModuleLoader__.load({
                   h(Btn, { icon: 'refresh', onClick: () => load() }, '刷新'))))) : null,
 
           tab === 'persona' ? h('div', { className: 'dc-split' },
-            h(Card, { title: '项目人格', sub: '每个项目一份；进这个项目时按它说话' },
+            h(Card, { title: '项目人格', sub: '可选项；每个项目一份，进这个项目时按它说话' },
+              h('div', { className: 'dc-banner', 'data-tone': 'info', style: { marginBottom: '10px' } },
+                h('div', null,
+                  '需要灵感？可前往 ',
+                  h('a', { href: AIGENGTU_URL, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--cy-cyan)', fontWeight: 650 } }, 'https://aigengtu.com/'),
+                  ' 查找喜欢的角色提示词并直接粘贴到右侧。')),
               h('label', { className: 'dc-label', htmlFor: 'dc-project' }, '项目目录'),
               projects.length ? h('select', { id: 'dc-project', className: 'dc-select', value: cwd, onChange: (e) => changeProject(e.target.value) },
                 projects.map((p) => h('option', { key: p.cwd, value: p.cwd }, (p.displayName || shortPath(p.cwd)) + ' — ' + p.cwd)))
@@ -1886,6 +2772,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dc-row', style: { marginTop: '12px' } },
                 h(Btn, { icon: 'save', kind: 'primary', disabled: busy.save || !hasDraft || cwd === '', onClick: savePersona }, busy.save ? '保存中…' : (dirty ? '保存修改' : '保存')),
                 h(Btn, { icon: 'spark', disabled: busy.create || cwd === '', onClick: () => createPersona(false) }, '按模板新建'),
+                h(Btn, { icon: 'open', onClick: () => window.open(AIGENGTU_URL, '_blank', 'noopener') }, '去 aigengtu.com 找提示词 ↗'),
                 createConfirm ? h(Btn, { icon: 'check', kind: 'danger', disabled: busy.create, onClick: () => createPersona(true) }, '覆盖为模板') : null,
                 createConfirm ? h(Btn, { icon: 'refresh', onClick: () => setCreateConfirm(false) }, '取消') : null,
                 h(Btn, { icon: 'folder', disabled: busy.open || cwd === '', onClick: openPersona }, '打开原文件')),
@@ -1921,8 +2808,8 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'dc-note', style: { marginTop: '6px' } },
                   '选中的对话：' + (selectedTitle || '还没选') + ' · 要接到：' + (bindPeerInfo ? peerLabel(bindPeerInfo) : '—')),
                 h('div', { className: 'dc-row', style: { marginTop: '8px' } },
-                  h(Btn, { icon: 'link', kind: 'primary', disabled: busy.qq || selectedChat === '' || !bindPeerKey, onClick: bindQq }, bindPeerInfo && bindPeerInfo.boundSessionId === selectedChat && selectedChat !== '' ? '这个对话就接在这里' : '把选中的对话接到这个 QQ 聊天'),
-                  bindPeerInfo && bindPeerInfo.boundSessionId ? h(Btn, { icon: 'link', onClick: unbindQq, disabled: busy.qq }, '解除这个聊天的绑定') : null))
+                  h(Btn, { icon: 'link', kind: 'primary', disabled: busy.qq || selectedChat === '' || !bindPeerKey, onClick: () => bindQqChat(selectedChat, bindPeerKey) }, bindPeerInfo && bindPeerInfo.boundSessionId === selectedChat && selectedChat !== '' ? '这个对话就接在这里' : '把选中的对话接到这个 QQ 聊天'),
+                  bindPeerInfo && bindPeerInfo.boundSessionId ? h(Btn, { icon: 'link', onClick: () => unbindQqPeer(bindPeerKey), disabled: busy.qq }, '解除这个聊天的绑定') : null))
                 : h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '还没有记录到任何 QQ 聊天：先在 QQ 里给机器人发一条消息（私聊或群里 @ 它），再回来。'),
               boundPeers.length ? h('div', { style: { marginTop: '12px' } },
                 h('div', { className: 'dc-label' }, '当前绑定（私聊 / 群聊分开显示）'),
@@ -2061,10 +2948,8 @@ window.__ModuleLoader__.load({
                   h(Btn, {
                     icon: 'save', kind: 'primary', disabled: busy['focus-save'] || !biliReady,
                     onClick: () => runBusy('focus-save', async () => {
-                      try {
-                        biliPatch({ focusTopics: String(topicsEdit === null ? (biliCfg.focusTopics || '') : topicsEdit) })
-                        say('关注范围已保存', 'ok')
-                      } catch (error) { say('保存失败：' + errText(error), 'err') }
+                      const ok = await biliPatch({ focusTopics: String(topicsEdit === null ? (biliCfg.focusTopics || '') : topicsEdit) })
+                      if (ok) say('关注范围已保存', 'ok')
                     }),
                   }, busy['focus-save'] ? '保存中…' : '确认')),
                 h(ToggleRow, { label: '带 QQ 记忆摘要', note: '让这一轮知道你们最近在聊什么', disabled: !biliReady, on: biliCfg.memoryExcerpt !== false, onChange: (v) => biliPatch({ memoryExcerpt: v }) }),
@@ -2152,8 +3037,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dc-row', style: { marginTop: '8px' } },
                 h(Btn, { icon: 'refresh', onClick: () => load() }, '刷新'))))) : null,
 
-          tab === 'meme' ? h('div', null,
-            h('div', { className: 'dc-split' },
+          tab === 'meme' ? h('div', { className: 'dc-split' },
             h('div', { className: 'dc-list', style: { gap: '16px' } },
             h(Card, { title: '表情包（dsh-meme）', sub: meme ? '已装 v' + (meme.pluginVersion || '?') : (memeStatus === 'missing' ? '还没装上' : memeStatus === 'error' ? '读取失败' : '读取中…') },
               meme ? h('div', null,
@@ -2189,7 +3073,7 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dc-banner', 'data-tone': 'err' }, 'dsh-meme 没答上来；稍后点「刷新」再试。'),
                     h(Btn, { icon: 'refresh', onClick: loadMeme }, '刷新'))
                     : h('div', { className: 'dc-empty' }, '读取中…')),
-            h(Card, { title: '图库管理', sub: '添加 / 改描述 / 删除表情包（不用另外开面板）' },
+            h(Card, { title: '图库管理', sub: '默认精简展示前 6 张，可按需展开更多；支持添加 / 改描述 / 删除' },
               !memeView ? h('div', { className: 'dc-empty' }, memeStatus === 'missing' ? 'dsh-meme 没装，图库管理用不了。' : '读取图库…')
                 : (() => {
                   const packs = memeView.packs || []
@@ -2198,58 +3082,18 @@ window.__ModuleLoader__.load({
                   const viewingId = memeQs.packId || ''
                   const isActiveView = viewingId === '' || viewingId === activeId
                   const rows = memeView.memes || []
+                  const shownRows = rows.slice(0, memeLimit)
+                  const remaining = Math.max(0, rows.length - shownRows.length)
                   return h('div', null,
-                    h('div', { className: 'dc-row', style: { gap: '10px', alignItems: 'flex-end', flexWrap: 'wrap' } },
-                      h('div', { style: { flex: '1 1 180px' } },
-                        h('label', { className: 'dc-label' }, '图库'),
-                        h('select', { className: 'dc-select', value: viewingId, onChange: (e) => { const v = e.target.value; setMemeQs((q) => ({ ...q, packId: v, tag: '', q: '' })); loadMemeView(v ? { packId: v } : {}) } },
-                          h('option', { value: '' }, '当前图库' + (activeName ? '（' + activeName + '）' : '')),
-                          packs.map((p) => h('option', { key: p.id, value: p.id }, (p.name || p.id) + '（' + (p.count || 0) + ' 张）')))),
-                      h('div', { style: { flex: '1 1 150px' } },
-                        h('label', { className: 'dc-label' }, '分类'),
-                        h('select', { className: 'dc-select', value: memeQs.tag, onChange: (e) => { const v = e.target.value; setMemeQs((q) => ({ ...q, tag: v })); loadMemeView({ ...(memeQs.packId ? { packId: memeQs.packId } : {}), tag: v, q: memeQs.q }) } },
-                          h('option', { value: '' }, '全部分类'),
-                          (memeView.tags || []).map((t) => h('option', { key: t, value: t }, t)))),
-                      h('div', { style: { flex: '2 1 200px' } },
-                        h('label', { className: 'dc-label' }, '搜描述 / 关键词'),
-                        h('div', { className: 'dc-row' },
-                          h('input', { className: 'dc-input', value: memeQs.q, placeholder: '例：猫 / 无语 / 笑', onChange: (e) => { const v = e.target.value; setMemeQs((q) => ({ ...q, q: v })) } }),
-                          h(Btn, { icon: 'search', onClick: () => loadMemeView(memeQs) }, '搜')))),
-                    !isActiveView ? h('div', { className: 'dc-banner', style: { marginTop: '10px' } },
-                      '正在查看别的图库：可以浏览，但要编辑 / 删除 / 上传，先把它设为当前图库。',
-                      h('div', { className: 'dc-row', style: { marginTop: '6px' } },
-                        h(Btn, { icon: 'check', kind: 'primary', disabled: Boolean(memeBusy), onClick: () => memeManage('setPack', { packId: viewingId }, {}) }, '设为当前图库'))) : null,
-                    rows.length ? h('div', { className: 'dc-meme-grid' }, rows.map((m) => {
-                      const editing = memeEdit && memeEdit.path === m.path
-                      return h('div', { key: m.path, className: 'dc-meme-card' },
-                        h('img', { className: 'dc-meme-thumb', src: m.url || '', alt: m.caption || '表情包', loading: 'lazy' }),
-                        h('div', { className: 'dc-meme-meta' },
-                          h('div', { className: 'dc-item-title', title: m.caption || m.path }, m.caption || m.file_name || m.path),
-                          h('div', { className: 'dc-item-sub' }, '#' + (m.tag || '未分类') + (m.keywords ? ' · ' + m.keywords : ''))),
-                        editing
-                          ? h('div', null,
-                            h('input', { className: 'dc-input', value: memeEdit.tag, placeholder: '分类（小写字母/数字/-/_）', onChange: (e) => setMemeEdit((x) => ({ ...x, tag: e.target.value })) }),
-                            h('input', { className: 'dc-input', style: { marginTop: '4px' }, value: memeEdit.caption, placeholder: '描述（模型看这个）', onChange: (e) => setMemeEdit((x) => ({ ...x, caption: e.target.value })) }),
-                            h('input', { className: 'dc-input', style: { marginTop: '4px' }, value: memeEdit.keywords, placeholder: '关键词（空格分隔）', onChange: (e) => setMemeEdit((x) => ({ ...x, keywords: e.target.value })) }),
-                            h('div', { className: 'dc-row', style: { marginTop: '4px' } },
-                              h(Btn, { icon: 'save', kind: 'primary', disabled: Boolean(memeBusy), onClick: saveMemeEdit }, '保存'),
-                              h(Btn, { onClick: () => setMemeEdit(null) }, '取消')))
-                          : h('div', { className: 'dc-row' },
-                            h(Btn, { icon: 'save', disabled: !isActiveView, onClick: () => setMemeEdit({ path: m.path, tag: m.tag || '', caption: m.caption || '', keywords: m.keywords || '' }) }, '编辑'),
-                            h(Btn, { icon: 'trash', kind: 'danger', disabled: !isActiveView, onClick: () => memeManage('delete', { path: m.path }, memeQs) }, '删除')))
-                    }))
-                      : h('div', { className: 'dc-empty', style: { marginTop: '10px' } }, '这个图库里还没有表情包：下面上传，或点「扫描图库目录」把手动拷进去的图片收进来。'),
-                    h('div', { className: 'dc-row', style: { marginTop: '10px', flexWrap: 'wrap' } },
-                      h(Btn, { icon: 'refresh', disabled: Boolean(memeBusy) || !isActiveView, onClick: scanMemeGallery }, '扫描当前图库目录'),
-                      h(Btn, { icon: 'refresh', disabled: Boolean(memeBusy), onClick: () => loadMemeView(memeQs) }, '刷新列表')),
-                    h('div', { className: 'dc-meme-upload' },
+                    h('div', { className: 'dc-meme-upload', style: { marginTop: 0 } },
                       h('div', { className: 'dc-label', style: { marginTop: 0 } }, '批量导入：直接打开文件夹拷图片'),
                       h('div', { className: 'dc-row', style: { flexWrap: 'wrap' } },
                         h(Btn, { icon: 'folder', disabled: Boolean(memeBusy), onClick: () => openMemeFolder('user') }, '打开「我的收藏」文件夹'),
                         h(Btn, { icon: 'folder', disabled: Boolean(memeBusy), onClick: () => openMemeFolder('packs') }, '打开图库根目录'),
+                        h(Btn, { icon: 'refresh', kind: 'primary', disabled: Boolean(memeBusy) || !isActiveView, onClick: scanMemeGallery }, '扫描当前图库目录'),
                         h(Btn, { icon: 'copy', disabled: !memeFolders, onClick: () => copy((memeFolders && memeFolders.userPack) || '', '文件夹路径') }, '复制路径')),
                       h('div', { className: 'dc-note', style: { marginTop: '6px' } },
-                        '把图片拷进去后回到这里点「扫描当前图库目录」。拷到哪个图库，就先在左边把那个图库设为当前。自己拷进去的图默认只有文件名，需要补分类和描述 —— 这一步可以交给 AI（下方有现成提示词，可改）。'),
+                        '把图片拷进去后点「扫描当前图库目录」。自己拷进去的图默认只有文件名，需要补分类和描述 —— 右侧上方「让 AI 分类 / 写描述」有现成提示词，展开可编辑。'),
                       memeFolders ? h('div', { className: 'dc-note', style: { marginTop: '4px', wordBreak: 'break-all' } },
                         '我的收藏：' + memeFolders.userPack + (memeFolders.userPackExists ? '' : '（还没建，点「打开」会自动建）')) : null),
                     isActiveView ? h('div', { className: 'dc-meme-upload' },
@@ -2262,236 +3106,444 @@ window.__ModuleLoader__.load({
                       h('div', { className: 'dc-row', style: { marginTop: '8px' } },
                         h(Btn, { icon: 'save', kind: 'primary', disabled: Boolean(memeBusy) || !memeUpload.dataBase64 || !memeUpload.tag, onClick: uploadMeme }, memeUpload.dataBase64 ? '上传这张' : '先选一张图'),
                         h('span', { className: 'dc-note' }, memeUpload.fileName || '支持 png / jpg / gif / webp，最大 8MB')),
-                      h('div', { className: 'dc-note', style: { marginTop: '6px' } }, '「大肥鱼」这类内置图库会随插件升级重置：要长期收藏请用「我的收藏」；动图 GIF 会保留动画。')) : null)
+                      h('div', { className: 'dc-note', style: { marginTop: '6px' } }, '「大肥鱼」这类内置图库会随插件升级重置：要长期收藏请用「我的收藏」；动图 GIF 会保留动画。')) : null,
+                    h('div', { style: { marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--cy-line)' } },
+                      h('div', { className: 'dc-row', style: { gap: '10px', alignItems: 'flex-end', flexWrap: 'wrap' } },
+                        h('div', { style: { flex: '1 1 180px' } },
+                          h('label', { className: 'dc-label', style: { marginTop: 0 } }, '图库'),
+                          h('select', { className: 'dc-select', value: viewingId, onChange: (e) => { const v = e.target.value; setMemeLimit(6); setMemeQs((q) => ({ ...q, packId: v, tag: '', q: '' })); loadMemeView(v ? { packId: v } : {}) } },
+                            h('option', { value: '' }, '当前图库' + (activeName ? '（' + activeName + '）' : '')),
+                            packs.map((p) => h('option', { key: p.id, value: p.id }, (p.name || p.id) + '（' + (p.count || 0) + ' 张）')))),
+                        h('div', { style: { flex: '1 1 150px' } },
+                          h('label', { className: 'dc-label', style: { marginTop: 0 } }, '分类'),
+                          h('select', { className: 'dc-select', value: memeQs.tag, onChange: (e) => { const v = e.target.value; setMemeLimit(6); setMemeQs((q) => ({ ...q, tag: v })); loadMemeView({ ...(memeQs.packId ? { packId: memeQs.packId } : {}), tag: v, q: memeQs.q }) } },
+                            h('option', { value: '' }, '全部分类'),
+                            (memeView.tags || []).map((t) => h('option', { key: t, value: t }, t)))),
+                        h('div', { style: { flex: '2 1 200px' } },
+                          h('label', { className: 'dc-label', style: { marginTop: 0 } }, '搜描述 / 关键词'),
+                          h('div', { className: 'dc-row' },
+                            h('input', { className: 'dc-input', value: memeQs.q, placeholder: '例：猫 / 无语 / 笑', onChange: (e) => { const v = e.target.value; setMemeQs((q) => ({ ...q, q: v })) } }),
+                            h(Btn, { icon: 'search', onClick: () => { setMemeLimit(6); loadMemeView(memeQs) } }, '搜')))),
+                      !isActiveView ? h('div', { className: 'dc-banner', style: { marginTop: '10px' } },
+                        '正在查看别的图库：可以浏览，但要编辑 / 删除 / 上传，先把它设为当前图库。',
+                        h('div', { className: 'dc-row', style: { marginTop: '6px' } },
+                          h(Btn, { icon: 'check', kind: 'primary', disabled: Boolean(memeBusy), onClick: () => memeManage('setPack', { packId: viewingId }, {}) }, '设为当前图库'))) : null,
+                      shownRows.length ? h('div', null,
+                        h('div', { className: 'dc-meme-grid' }, shownRows.map((m) => {
+                          const editing = memeEdit && memeEdit.path === m.path
+                          return h('div', { key: m.path, className: 'dc-meme-card' },
+                            h('img', { className: 'dc-meme-thumb', src: m.url || '', alt: m.caption || '表情包', loading: 'lazy' }),
+                            h('div', { className: 'dc-meme-meta' },
+                              h('div', { className: 'dc-item-title', title: m.caption || m.path }, m.caption || m.file_name || m.path),
+                              h('div', { className: 'dc-item-sub' }, '#' + (m.tag || '未分类') + (m.keywords ? ' · ' + m.keywords : ''))),
+                            editing
+                              ? h('div', null,
+                                h('input', { className: 'dc-input', value: memeEdit.tag, placeholder: '分类（小写字母/数字/-/_）', onChange: (e) => setMemeEdit((x) => ({ ...x, tag: e.target.value })) }),
+                                h('input', { className: 'dc-input', style: { marginTop: '4px' }, value: memeEdit.caption, placeholder: '描述（模型看这个）', onChange: (e) => setMemeEdit((x) => ({ ...x, caption: e.target.value })) }),
+                                h('input', { className: 'dc-input', style: { marginTop: '4px' }, value: memeEdit.keywords, placeholder: '关键词（空格分隔）', onChange: (e) => setMemeEdit((x) => ({ ...x, keywords: e.target.value })) }),
+                                h('div', { className: 'dc-row', style: { marginTop: '4px' } },
+                                  h(Btn, { icon: 'save', kind: 'primary', disabled: Boolean(memeBusy), onClick: saveMemeEdit }, '保存'),
+                                  h(Btn, { onClick: () => setMemeEdit(null) }, '取消')))
+                              : h('div', { className: 'dc-row' },
+                                h(Btn, { icon: 'save', disabled: !isActiveView, onClick: () => setMemeEdit({ path: m.path, tag: m.tag || '', caption: m.caption || '', keywords: m.keywords || '' }) }, '编辑'),
+                                h(Btn, { icon: 'trash', kind: 'danger', disabled: !isActiveView, onClick: () => memeManage('delete', { path: m.path }, memeQs) }, '删除')))
+                        })),
+                        rows.length > 6 ? h('div', { className: 'dc-row', style: { marginTop: '10px', justifyContent: 'space-between' } },
+                          h(Badge, null, `当前显示 ${shownRows.length} / ${rows.length} 张`),
+                          h('div', { className: 'dc-row', style: { gap: '6px' } },
+                            remaining > 0 ? h(Btn, { onClick: () => setMemeLimit((n) => n + 6) }, `展开更多（+${Math.min(6, remaining)} 张）`) : null,
+                            remaining > 6 ? h(Btn, { kind: 'ghost', onClick: () => setMemeLimit(rows.length) }, `显示全部（${rows.length} 张）`) : null,
+                            memeLimit > 6 ? h(Btn, { kind: 'ghost', onClick: () => setMemeLimit(6) }, '收起到 6 张') : null)) : null)
+                        : h('div', { className: 'dc-empty', style: { marginTop: '10px' } }, '这个图库里还没有表情包：在上方上传，或点「扫描当前图库目录」把手动拷进去的图片收进来。'),
+                      h('div', { className: 'dc-row', style: { marginTop: '10px', flexWrap: 'wrap' } },
+                        h(Btn, { icon: 'refresh', disabled: Boolean(memeBusy), onClick: () => loadMemeView(memeQs) }, '刷新列表'))))
                 })())),
-            h(Card, { title: '怎么用', sub: '装好之后' },
-              h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
-                '· 聊天里模型会按气氛主动配图（send_meme 工具，不是聊天输入框里的按钮）；', h('br'),
-                '· 这里有 AI 主动斗图的开关，关掉后模型就不再主动发图；', h('br'),
-                '· 图库管理（添加 / 改描述 / 删除 / 扫描目录）就在上面；导入导出 / 图库市场在 /memes-panel；', h('br'),
-                '· QQ 发图需要 companionQq 通道（这里显示「已接」就说明服务在了）；', h('br'),
-                '· 刚热装表情包后，重启一次 DSH，send_meme 才会切到 QQ 原生图片；', h('br'),
-                '· 重载后先在 QQ 里发一句话，机器人有「最近聊天目标」才能发图。'))),
-            h(Card, { title: '让 AI 分类 / 写描述', sub: '导入新图后：复制提示词发给 AI（建议先打开「多智能体协作 / Agent Teams」）' },
-              memeBatch ? h('div', { className: 'dc-banner', style: { marginBottom: '10px' } },
-                '检测到刚导入了 ' + memeBatch.count + ' 张：' + (memeBatch.paths && memeBatch.paths.length ? '下面已经把图片路径写进提示词了。' : '') + '打开「多智能体协作 / Agent Teams」后再发给 AI，分类和写描述会快很多。') : null,
-              h('div', { className: 'dc-note', style: { lineHeight: '1.8' } },
-                'AI 会用 meme_list 看图库、meme_update 改分类 / 描述 / 关键词。提示词可以直接改；改完点「复制提示词」，到聊天里发给 AI 就行，不用再补充说明。'),
-              h('textarea', {
-                className: 'dc-textarea',
-                style: { minHeight: '170px', marginTop: '10px', fontFamily: 'var(--cy-mono)' },
-                value: memePromptShown,
-                spellCheck: false,
-                'aria-label': 'AI 分类描述提示词',
-                onChange: (e) => setMemePrompt(e.target.value),
-              }),
-              h('div', { className: 'dc-row', style: { marginTop: '8px', flexWrap: 'wrap' } },
-                h(Btn, { icon: 'copy', onClick: () => copy(memePromptShown, '提示词') }, '复制提示词'),
-                h(Btn, { icon: 'spark', onClick: () => setMemePrompt(buildMemePrompt({ tags: memeView ? memeView.tags : [], paths: memeBatch ? memeBatch.paths : [] })) }, '按当前图库重新生成'),
-                memePrompt ? h(Btn, { icon: 'refresh', onClick: () => setMemePrompt('') }, '恢复默认') : null),
-              h('div', { className: 'dc-note', style: { marginTop: '8px' } },
-                '少量几张直接发给 AI 也行；一次导入很多张时，建议先打开 DSH 的多智能体协作（Agent Teams），让它分头处理。不想交给 AI 的话，也可以在上面逐张点「编辑」自己写分类和描述。'))) : null,
-
-          tab === 'voice' ? h('div', { className: 'dc-split' },
             h('div', { className: 'dc-list', style: { gap: '16px' } },
-            h(Card, { title: '文字转语音', sub: !tts ? (ttsError ? '读取失败' : '读取中…') : (tts.provider === 'off' ? '已停用：QQ 只发文字' : (tts.enabled ? (tts.local ? '本地服务：' + ((ttsPresets.find((p) => p.id === tts.provider) || {}).name || tts.provider) : (tts.sharedKey ? '用 DSH 里的 DeepSeek Key' : 'Key 已保存 ' + tts.keyHint)) : (tts.sharedKey ? (tts.sharedKeyReady ? '模型没填：QQ 只发文字' : 'DSH 里还没有 DeepSeek Key') : (tts.needsKey ? (tts.hasKey ? '模型没填：QQ 只发文字' : '还没填 API Key') : '还没填服务地址')))) },
-              ttsError && !tts ? h('div', { className: 'dc-banner', 'data-tone': 'err' }, '读不到语音设置：' + ttsError) : null,
-              tts && !tts.enabled ? h('div', { className: 'dc-banner' }, '语音已关闭：QQ 回复只发文字' + (tts.provider === 'off' ? '（选的是「不启用」）' : tts.sharedKey && !tts.sharedKeyReady ? '（DSH 里还没有 DeepSeek API Key）' : tts.needsKey ? '（Key 或模型没填全）' : '（服务地址没填）')) : null,
-              ttsForm && ttsForm.provider === 'deepseek' ? h('div', { className: 'dc-note', style: { marginTop: '6px' } },
-                tts && tts.deepseekKeyReady
-                  ? 'Key 不用填：直接用 DSH「设置 → 模型」里已经配好的 DeepSeek API Key。'
-                  : '还没读到 DeepSeek Key：先到 DSH「设置 → 模型」里把 DeepSeek 的 API Key 填一次，这里会自动共用。') : null,
-              ttsForm ? h('div', null,
-                h('label', { className: 'dc-label', htmlFor: 'dc-tts-provider' }, '服务预设'),
+              h(Card, {
+                title: '让 AI 分类 / 写描述',
+                sub: '导入新图后：一键复制或展开编辑提示词发给 AI',
+                actions: h('div', { className: 'dc-row', style: { gap: '6px' } },
+                  h(Btn, { icon: 'copy', kind: 'primary', onClick: () => copy(memePromptShown, '提示词') }, '复制'),
+                  h(Btn, { onClick: () => setMemePromptOpen((v) => !v) }, memePromptOpen ? '收起 ▴' : '展开 ▾')),
+              },
+                memeBatch ? h('div', { className: 'dc-banner', style: { marginBottom: '10px' } },
+                  '检测到刚导入了 ' + memeBatch.count + ' 张：已把图片路径写进提示词，建议开启 Agent Teams 后发给 AI。') : null,
+                !memePromptOpen ? h('div', { className: 'dc-note' }, 'AI 会自动调用 meme_list / meme_update 批量补齐分类、描述与关键词；点右上角「复制」可直接用，或点「展开」查看与自定义提示词。') : null,
+                h('div', { className: 'dc-collapse', 'data-open': memePromptOpen ? '' : undefined },
+                  h('div', { className: 'dc-collapse-inner' },
+                    h('div', { className: 'dc-note', style: { lineHeight: '1.75', marginBottom: '8px' } },
+                      'AI 会用 meme_list 看图库、meme_update 改分类 / 描述 / 关键词。提示词可直接修改；改完点「复制提示词」发给 AI 即可。'),
+                    h('textarea', {
+                      className: 'dc-textarea',
+                      style: { minHeight: '180px', fontFamily: 'var(--cy-mono)' },
+                      value: memePromptShown,
+                      spellCheck: false,
+                      'aria-label': 'AI 分类描述提示词',
+                      onChange: (e) => setMemePrompt(e.target.value),
+                    }),
+                    h('div', { className: 'dc-row', style: { marginTop: '8px', flexWrap: 'wrap' } },
+                      h(Btn, { icon: 'copy', kind: 'primary', onClick: () => copy(memePromptShown, '提示词') }, '复制提示词'),
+                      h(Btn, { icon: 'spark', onClick: () => setMemePrompt(buildMemePrompt({ tags: memeView ? memeView.tags : [], paths: memeBatch ? memeBatch.paths : [] })) }, '重新生成'),
+                      memePrompt ? h(Btn, { icon: 'refresh', onClick: () => setMemePrompt('') }, '恢复默认') : null),
+                    h('div', { className: 'dc-note', style: { marginTop: '8px' } },
+                      '一次导入较多图片时，建议先开启 DSH「多智能体协作 / Agent Teams」分头处理；也可在左侧逐张点「编辑」手填。')))),
+              h(Card, { title: '怎么用', sub: '装好之后' },
+                h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
+                  '· 聊天里模型会按气氛主动配图（send_meme 工具，不是聊天输入框里的按钮）；', h('br'),
+                  '· 这里有 AI 主动斗图的开关，关掉后模型就不再主动发图；', h('br'),
+                  '· 图库管理（添加 / 改描述 / 删除 / 扫描目录）在左侧；导入导出 / 图库市场在 /memes-panel；', h('br'),
+                  '· QQ 发图需要 companionQq 通道（显示「已接」就说明服务在了）；', h('br'),
+                  '· 刚热装表情包后，重启一次 DSH，send_meme 才会切到 QQ 原生图片；', h('br'),
+                  '· 重载后先在 QQ 里发一句话，机器人有「最近聊天目标」才能发图。')))) : null,
+
+          tab === 'voice' ? (
+            !ttsForm && !ttsError
+              ? h(Card, { title: '语音设置', sub: '正在读取当前语音配置…' }, h('div', { className: 'dc-empty' }, '读取中…'))
+              : ttsOff
+              ? h(Card, {
+                  title: '语音设置 · 只发送文字（默认）',
+                  sub: '已自动隐藏多余的显卡、本地模型、克隆与试听板块；开启语音后自动展开',
+                  actions: h(Badge, { tone: 'ok' }, '只发送文字'),
+                },
+                h('div', { className: 'dc-banner', 'data-tone': 'info' }, '当前默认「只发送文字」，不占本机显卡/内存，也不会消耗云端额度。这里还有更多选择：DeepSeek 官方云端语音（零配置）、阿里云百炼、本机 5 款 CUDA 开源大模型（样本克隆 / 写提示词），以及接入本地自训 CUDA 语音模型的 MCP 接口。'),
+                h('label', { className: 'dc-label', htmlFor: 'dc-tts-provider' }, '切换语音方案'),
                 h('select', { id: 'dc-tts-provider', className: 'dc-select', value: ttsForm.provider, onChange: (e) => { setTtsProbe(null); pickTtsProvider(e.target.value) } },
-                  h('optgroup', { label: '云端（要 API Key）' }, ttsPresets.filter((p) => p.group !== 'local').map((p) => h('option', { key: p.id, value: p.id }, p.name))),
-                  h('optgroup', { label: '本地 / 自建（不用 Key）' }, ttsPresets.filter((p) => p.group === 'local').map((p) => h('option', { key: p.id, value: p.id }, p.name)))),
-                h('div', { className: 'dc-note', style: { marginTop: '6px' } }, (ttsPreset && ttsPreset.note) || ''),
-                h('div', { className: 'dc-note', style: { marginTop: '4px' } }, '选「不启用」、模型或地址没填：QQ 回复只发文字；合成失败（没额度 / 鉴权 / 网络 / 本地服务没开）也会自动退回文字。'),
-                !ttsLocal && !ttsOff && ttsForm.provider !== 'deepseek' ? h('div', null,
-                  h('label', { className: 'dc-label', htmlFor: 'dc-tts-key' }, 'API Key（只存本机，不回显）'),
-                  h('div', { className: 'dc-row' },
-                    h('input', { id: 'dc-tts-key', className: 'dc-input', type: 'password', value: ttsKey, placeholder: tts && tts.hasKey ? '已保存 ' + tts.keyHint + '（留空不改）' : 'sk-…', onChange: (e) => setTtsKey(e.target.value), autoComplete: 'off' }),
-                    h(Btn, { icon: 'save', disabled: busy.tts, onClick: () => saveTts({}) }, '保存'))) : null,
-                ttsOff ? null : ttsForm.provider === 'qwen3-local' ? null : h('div', null,
-                  h('label', { className: 'dc-label', htmlFor: 'dc-tts-base' }, ttsForm.provider === 'custom-http' ? '接口完整地址' : (ttsLocal ? '服务地址（虚拟机 / 另一台电脑就填它的局域网 IP）' : 'Base URL')),
-                  h('div', { className: 'dc-row' },
-                    h('input', { id: 'dc-tts-base', className: 'dc-input', value: ttsForm.baseUrl || '', placeholder: (ttsPreset && ttsPreset.baseUrl) || 'http://127.0.0.1:8000/v1', onChange: (e) => { setTtsProbe(null); editTts('baseUrl', e.target.value) } }),
-                    ttsLocal ? h(Btn, { icon: 'link', disabled: busy['tts-test'], onClick: testTts }, busy['tts-test'] ? '连接中…' : '测试连接') : null)),
-                ttsProbe ? h('div', { className: 'dc-banner', 'data-tone': ttsProbe.ok ? undefined : 'err', style: { marginTop: '8px', marginBottom: 0, ...(ttsProbe.ok ? { color: 'var(--cy-green)', borderColor: 'rgba(57,255,160,.4)', background: 'rgba(57,255,160,.07)' } : {}) }, role: 'status' },
-                  (ttsProbe.ok ? '能连上：' : '连不上：') + String(ttsProbe.detail || '') + (ttsProbe.voices && ttsProbe.voices.length ? '；服务端声音：' + ttsProbe.voices.slice(0, 12).join('、') : '')) : null,
-                !ttsLocal && !ttsOff && String(ttsForm.provider || '').startsWith('dashscope') ? h('div', null,
-                  h('label', { className: 'dc-label', htmlFor: 'dc-tts-ws' }, 'Workspace ID（可选；报 workspace 相关错误再填）'),
-                  h('input', { id: 'dc-tts-ws', className: 'dc-input', value: ttsForm.workspace || '', placeholder: '百炼业务空间 ID，留空走默认', onChange: (e) => editTts('workspace', e.target.value) })) : null,
-                ttsOff ? null : h('div', { className: 'dc-row', style: { gap: '10px', alignItems: 'flex-start' } },
-                  ttsForm.provider === 'qwen3-local' ? h('div', { style: { flex: '2 1 240px' } },
-                    h('label', { className: 'dc-label', htmlFor: 'dc-tts-qmodel' }, '模型'),
-                    h('select', { id: 'dc-tts-qmodel', className: 'dc-select', value: ttsForm.qwenModel || '', onChange: (e) => editTts('qwenModel', e.target.value) },
-                      (tts && Array.isArray(tts.qwen3Models) ? tts.qwen3Models : []).map((m) => h('option', { key: m.id, value: m.id }, m.name + ' · ' + m.size))))
-                    : ['gpt-sovits', 'cosyvoice', 'fish-speech', 'custom-http', 'deepseek'].includes(ttsForm.provider) ? null : h('div', { style: { flex: '1 1 160px' } },
-                      h('label', { className: 'dc-label', htmlFor: 'dc-tts-model' }, '模型'),
-                      h('input', { id: 'dc-tts-model', className: 'dc-input', list: ttsForm.provider === 'qwen3-vllm' ? 'dc-qwen-models' : undefined, value: ttsForm.model || '', placeholder: ttsLocal ? '按服务的说明填（可留空）' : '留空 = 只发文字', onChange: (e) => editTts('model', e.target.value) })),
-                  ttsForm.provider === 'gpt-sovits' ? null : h('div', { style: { flex: '1 1 160px' } },
-                    h('label', { className: 'dc-label', htmlFor: 'dc-tts-voice' }, ttsForm.provider === 'cosyvoice' ? '声音（spk_id）' : ttsForm.provider === 'fish-speech' ? '参考音色 ID（可空）' : '声音 / 说话人'),
-                    String(ttsForm.voice || '').startsWith('clone:')
-                      ? h('div', { className: 'dc-row' },
-                        h(Badge, { tone: 'ok' }, '角色声音：' + ((((voiceList && voiceList.voices) || []).find((v) => 'clone:' + v.id === ttsForm.voice) || {}).name || '（已删除）')),
-                        h(Btn, { icon: 'refresh', kind: 'ghost', onClick: () => editTts('voice', 'Vivian') }, '换回内置音色'))
-                      : h('input', { id: 'dc-tts-voice', className: 'dc-input', list: String(ttsForm.provider).startsWith('qwen3') ? 'dc-qwen-speakers' : (ttsForm.provider === 'deepseek' ? 'dc-deepseek-voices' : undefined), value: ttsForm.voice || '', placeholder: ttsForm.provider === 'deepseek' ? 'stella（女声）或 tide（男声）' : '', onChange: (e) => editTts('voice', e.target.value) }))),
-                h('datalist', { id: 'dc-qwen-speakers' }, (tts && Array.isArray(tts.qwen3Speakers) ? tts.qwen3Speakers : []).map((x) => h('option', { key: x, value: x }))),
-                h('datalist', { id: 'dc-deepseek-voices' }, ['stella', 'tide'].map((x) => h('option', { key: x, value: x }))),
-                h('datalist', { id: 'dc-qwen-models' }, (tts && Array.isArray(tts.qwen3Models) ? tts.qwen3Models : []).map((m) => h('option', { key: m.id, value: m.id }))),
-                !ttsLocal && !ttsOff ? h('div', { className: 'dc-note', style: { marginTop: '4px' } }, ttsForm.provider === 'deepseek' ? 'DeepSeek 官方语音只有 stella（女声）和 tide（男声）；语种按文本自动识别，不用选。' : '声音栏只对 Qwen-TTS / OpenAI 有效；Sambert 的模型名就是音色，留空即可。') : null,
-                ENGLISH_SAMBERT.test(String(ttsForm.model || '').trim())
-                  ? h('div', { className: 'dc-banner', style: { marginTop: '8px' } }, '「' + String(ttsForm.model).trim() + '」是英文音色，读中文几乎没声音（QQ 里会变成 1 秒的空语音）。中文请用 sambert-zhida-v1 这类中文音色；现在这种情况会自动改发文字。')
-                  : null,
-                ttsOff || ttsForm.provider === 'deepseek' ? null : h('div', null,
-                  h('label', { className: 'dc-label', htmlFor: 'dc-tts-lang' }, '语言'),
-                  h('select', { id: 'dc-tts-lang', className: 'dc-select', value: ttsForm.language || 'Auto', onChange: (e) => editTts('language', e.target.value) },
-                    ['Auto', 'Chinese', 'English', 'Japanese', 'Korean', 'Cantonese', 'French', 'German', 'Spanish', 'Italian', 'Portuguese', 'Russian'].map((x) => h('option', { key: x, value: x }, x)))),
-                ['qwen3-local', 'qwen3-vllm', 'openai-local'].includes(ttsForm.provider) ? h('div', null,
-                  h('label', { className: 'dc-label', htmlFor: 'dc-tts-inst' }, '风格 / 音色描述（CustomVoice 当语气指令；VoiceDesign 必填，写想要的音色）'),
-                  h('textarea', { id: 'dc-tts-inst', className: 'dc-textarea', style: { minHeight: '60px' }, value: ttsForm.instructions || '', placeholder: '例：用温柔、带点笑意的语气说 / 二十岁左右的女生，声音清亮', onChange: (e) => editTts('instructions', e.target.value) })) : null,
-                ['qwen3-local', 'qwen3-vllm', 'gpt-sovits'].includes(ttsForm.provider) ? h('div', { className: 'dc-row', style: { gap: '10px', alignItems: 'flex-start' } },
-                  h('div', { style: { flex: '1 1 200px' } },
-                    h('label', { className: 'dc-label', htmlFor: 'dc-tts-ref' }, ttsForm.provider === 'gpt-sovits' ? '参考音频（服务端机器上的路径，必填）' : '参考音频（Base 克隆模型才要：路径或网址）'),
-                    h('input', { id: 'dc-tts-ref', className: 'dc-input', value: ttsForm.refAudio || '', placeholder: ttsForm.provider === 'gpt-sovits' ? '例：D:/voices/ref.wav' : '例：/home/me/ref.wav', onChange: (e) => editTts('refAudio', e.target.value) })),
-                  h('div', { style: { flex: '1 1 200px' } },
-                    h('label', { className: 'dc-label', htmlFor: 'dc-tts-reftext' }, '参考文本（参考音频里说的话）'),
-                    h('input', { id: 'dc-tts-reftext', className: 'dc-input', value: ttsForm.refText || '', onChange: (e) => editTts('refText', e.target.value) }))) : null,
-                ttsForm.provider === 'custom-http' ? h('div', null,
-                  h('label', { className: 'dc-label', htmlFor: 'dc-tts-body' }, 'JSON 请求模板（占位：{{text}} {{voice}} {{lang}} {{language}} {{instructions}} {{ref_audio}} {{ref_text}}）'),
-                  h('textarea', { id: 'dc-tts-body', className: 'dc-textarea', style: { minHeight: '90px', fontFamily: 'var(--cy-mono)' }, value: ttsForm.customBody || '', placeholder: '{"text": "{{text}}", "speaker": "{{voice}}", "lang": "{{lang}}"}', onChange: (e) => editTts('customBody', e.target.value) }),
-                  h('div', { className: 'dc-row', style: { marginTop: '6px' } },
-                    h('label', { className: 'dc-note', htmlFor: 'dc-tts-field' }, '回 JSON 时的音频字段'),
-                    h('input', { id: 'dc-tts-field', className: 'dc-input', 'data-narrow': '', style: { width: '160px' }, value: ttsForm.customAudioField || '', placeholder: 'audio 或 data.audio', onChange: (e) => editTts('customAudioField', e.target.value) }))) : null,
-                ['cosyvoice', 'custom-http'].includes(ttsForm.provider) ? h('div', { className: 'dc-row', style: { marginTop: '8px' } },
-                  h('label', { className: 'dc-note', htmlFor: 'dc-tts-rate' }, ttsForm.provider === 'cosyvoice' ? '裸 PCM 采样率' : '服务回裸 PCM 时的采样率（回 wav/mp3 选「自动」）'),
-                  h('select', { id: 'dc-tts-rate', className: 'dc-select', 'data-narrow': '', style: { width: '120px' }, value: String(ttsForm.sampleRate || 0), onChange: (e) => editTts('sampleRate', Number(e.target.value)) },
-                    [[0, ttsForm.provider === 'cosyvoice' ? '22050（默认）' : '自动'], [16000, '16000'], [22050, '22050'], [24000, '24000'], [44100, '44100'], [48000, '48000']].map(([v, l]) => h('option', { key: v, value: String(v) }, l)))) : null,
-                ttsLocal ? h('div', { className: 'dc-row', style: { marginTop: '8px' } },
-                  h('label', { className: 'dc-note', htmlFor: 'dc-tts-timeout' }, '超时（秒；CPU 跑大模型可以调长）'),
-                  h('input', { id: 'dc-tts-timeout', className: 'dc-input', 'data-narrow': '', style: { width: '90px' }, type: 'number', min: 10, max: 900, value: String(ttsForm.timeoutSec || 180), onChange: (e) => editTts('timeoutSec', e.target.value) }),
-                  ttsForm.provider !== 'cosyvoice' && ttsForm.provider !== 'fish-speech' ? h('label', { className: 'dc-note', htmlFor: 'dc-tts-speed' }, '语速') : null,
-                  ttsForm.provider !== 'cosyvoice' && ttsForm.provider !== 'fish-speech' ? h('input', { id: 'dc-tts-speed', className: 'dc-input', 'data-narrow': '', style: { width: '80px' }, type: 'number', step: '0.1', min: 0.5, max: 2, value: String(ttsForm.speed || 1), onChange: (e) => editTts('speed', e.target.value) }) : null) : null,
-                h('div', { className: 'dc-row', style: { marginTop: '12px' } },
-                  h(Btn, { icon: 'save', kind: 'primary', disabled: busy.tts, onClick: () => saveTts({}) }, busy.tts ? '保存中…' : '保存设置'),
-                  h(Btn, { icon: 'refresh', onClick: () => { loadTts(); loadLocalTts() } }, '刷新')))
-                : (ttsError ? null : h('div', { className: 'dc-empty' }, '读取语音设置中…'))),
-            ttsForm && ttsForm.provider === 'qwen3-local' ? h(LocalQwenCard, { form: ttsForm, edit: editTts, local: localTts, busy, act: localAction, logOpen: localLogOpen, setLogOpen: setLocalLogOpen }) : null,
-            ttsForm && (ttsForm.provider === 'qwen3-local' || ttsForm.provider === 'qwen3-vllm') ? h(VoiceCloneCard, { list: voiceList && voiceList.voices, current: voiceList && voiceList.current, busy, onCreate: createVoice, onUse: useVoice, onDelete: deleteVoice, provider: ttsForm.provider }) : null),
-            h(Card, { title: '试听', sub: '先在网页里听，确认声音再往下接' },
-              !ttsReady && tts ? h('div', { className: 'dc-banner' }, ttsLocal ? '试听和「发到 QQ」要先填好服务地址并「保存设置」；自带 Qwen3-TTS 要先在左边启动。' : '试听和「发到 QQ」要先选一个预设、填好 Key 和模型并保存。') : null,
-              h('textarea', { className: 'dc-textarea', style: { minHeight: '120px' }, value: voiceText, 'aria-label': '要朗读的文字', placeholder: '写一段要读的文字（Qwen-TTS 最多 600 字；Sambert / DeepSeek 最多 1 万字；本地模型最多 2000 字）', onChange: (e) => setVoiceText(e.target.value) }),
-              h('div', { className: 'dc-note', style: { marginTop: '4px', textAlign: 'right' } }, String(voiceText.trim().length) + ' 字'),
-              h('div', { className: 'dc-row', style: { marginTop: '6px' } },
-                playing
-                  ? h(Btn, { icon: 'check', kind: 'primary', onClick: stopSpeaking }, '停止')
-                  : h(Btn, { icon: 'play', kind: 'primary', disabled: Boolean(voiceBusy) || !ttsReady, onClick: speak }, voiceBusy === '1' ? '生成中…' : '试听'),
-                h(Btn, { icon: 'link', disabled: Boolean(voiceBusy) || !ttsReady, onClick: speakToQq }, voiceBusy === 'qq' ? '发送中…' : '发到 QQ'),
-                h(Btn, { icon: 'refresh', disabled: voiceText === '', onClick: () => setVoiceText('') }, '清空')),
-              voiceNote ? h('div', { className: 'dc-note', style: { marginTop: '8px' }, role: 'status' }, voiceNote) : null,
-              h('div', { className: 'dc-note', style: { marginTop: '10px' } },
-                '· DeepSeek 官方语音：不用单独填 Key，直接共用 DSH 里那份 DeepSeek API Key（设置 → 模型）；音色 stella / tide，语种自动识别。', h('br'),
-                '· 阿里云百炼有两个预设：Qwen-TTS（qwen3-tts-flash / Cherry）和 Sambert（如 sambert-zhida-v1，模型名就是音色）；Key 在百炼控制台创建。', h('br'),
-                '· Sambert 需要先在百炼控制台把模型「开启」；工作空间报错时再填 Workspace ID。', h('br'),
-                '· 生成后返回音频地址，宿主下载再交给浏览器播放（地址 24 小时过期，不存进对话）。', h('br'),
-                '· QQ 回复：语音可用就发语音；没填 / 没额度 / 鉴权失败时自动发文字。ASR 或乱填模型名会报配置错误。', h('br'),
-                '· 「发到 QQ」按钮把上面这段文字合成后直接发一条语音，用来试通道。'))) : null,
+                  h('optgroup', { label: '文字 / 云端语音（省心不占显卡）' }, ttsPresets.filter((p) => p.group !== 'local').map((p) => h('option', { key: p.id, value: p.id }, p.name))),
+                  h('optgroup', { label: '本地开源 CUDA 大模型 / 自训 MCP' }, ttsPresets.filter((p) => p.group === 'local').map((p) => {
+                    const suit = localHub && localHub.engines && localHub.engines[p.id] && localHub.engines[p.id].suitability
+                    return h('option', { key: p.id, value: p.id }, p.name + (suit ? ` [${suit.badge}]` : ''))
+                  }))),
+                h('div', { className: 'dc-row', style: { marginTop: '14px', flexWrap: 'wrap' } },
+                  h(Btn, { icon: 'spark', kind: 'primary', onClick: () => pickTtsProvider('deepseek') }, '试试 DeepSeek 云端语音'),
+                  h(Btn, { icon: 'play', onClick: () => pickTtsProvider('qwen3-local') }, '配置本地 CUDA 开源模型'),
+                  h(Btn, { icon: 'link', onClick: () => pickTtsProvider('mcp-local') }, '接入本地 CUDA 语音 MCP'),
+                  tts && tts.provider !== 'off' ? h(Btn, { icon: 'save', disabled: busy.tts, onClick: () => saveTts({ provider: 'off' }) }, busy.tts ? '保存中…' : '保存「只发送文字」') : null))
+              : h('div', { className: 'dc-list', style: { gap: '16px' } },
+                ttsLocal ? h(HardwareCudaCard, {
+                  hardware: localHub && localHub.hardware,
+                  busy,
+                  onRefresh: refreshHardware,
+                  onApplyBest: applyBestVoice,
+                  onCopy: copy,
+                }) : null,
+                h('div', { className: 'dc-split' },
+                  h('div', { className: 'dc-list', style: { gap: '16px' } },
+                    h(Card, {
+                      title: '文字转语音设置',
+                      sub: !tts ? (ttsError ? '读取失败' : '读取中…') : (tts.enabled && tts.provider === (ttsForm && ttsForm.provider) ? (tts.local ? '本地通道：' + ((ttsPresets.find((p) => p.id === tts.provider) || {}).name || tts.provider) : (tts.sharedKey ? '共用 DSH DeepSeek Key' : '已配置 ' + (tts.keyHint || ''))) : '改完参数后点「保存设置」或直接点右侧「保存并试听」'),
+                    },
+                      ttsError && !tts ? h('div', { className: 'dc-banner', 'data-tone': 'err' }, '读不到语音设置：' + ttsError) : null,
+                      ttsForm && ttsForm.provider === 'deepseek' && tts && !tts.deepseekKeyReady
+                        ? h('div', { className: 'dc-banner' }, '还没读到 DeepSeek Key：先到 DSH「设置 → 模型」里填写 DeepSeek API Key，这里会自动共用。') : null,
+                      ttsForm ? (() => {
+                        const isDualLocal = LOCAL_DUAL_MODE_IDS.includes(ttsForm.provider)
+                        const supportsPrompt = PROMPT_CAPABLE_LOCAL_IDS.includes(ttsForm.provider)
+                        const localMode = (supportsPrompt && ttsForm.localVoiceMode === 'prompt') ? 'prompt' : 'clone'
+                        const activeClone = String(ttsForm.voice || '').startsWith('clone:')
+                          ? ((voiceList && voiceList.voices) || []).find((v) => 'clone:' + v.id === ttsForm.voice)
+                          : null
+                        return h('div', null,
+                          h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-tts-provider' }, '语音方案'),
+                          h('select', { id: 'dc-tts-provider', className: 'dc-select', value: ttsForm.provider, onChange: (e) => { setTtsProbe(null); setMcpProbe(null); pickTtsProvider(e.target.value) } },
+                            h('optgroup', { label: '文字 / 云端语音（省心不占显卡）' }, ttsPresets.filter((p) => p.group !== 'local').map((p) => h('option', { key: p.id, value: p.id }, p.name))),
+                            h('optgroup', { label: '本地开源 CUDA 大模型 / 自训 MCP' }, ttsPresets.filter((p) => p.group === 'local').map((p) => {
+                              const suit = localHub && localHub.engines && localHub.engines[p.id] && localHub.engines[p.id].suitability
+                              return h('option', { key: p.id, value: p.id }, p.name + (suit ? ` [${suit.badge}]` : ''))
+                            }))),
+                          ttsPreset && ttsPreset.note ? h('div', { className: 'dc-note', style: { marginTop: '6px' } }, ttsPreset.note) : null,
+
+                          // 本地开源大模型 & MCP：支持纯提示词的引擎展示双模式；其余引擎（GPT-SoVITS / CosyVoice / Fish-Speech）固定走样本克隆
+                          isDualLocal ? h('div', { style: { marginTop: '12px' } },
+                            h('label', { className: 'dc-label', style: { marginTop: 0 } }, supportsPrompt ? '声音生成方式（本地模型仅保留样本克隆与写提示词）' : '声音生成方式（当前引擎需使用样本克隆）'),
+                            supportsPrompt ? h('div', { className: 'dc-seg' },
+                              h('button', { type: 'button', className: 'dc-seg-btn', 'data-active': localMode === 'clone' ? '' : undefined, onClick: () => editTts('localVoiceMode', 'clone') }, '样本克隆（推荐）'),
+                              h('button', { type: 'button', className: 'dc-seg-btn', 'data-active': localMode === 'prompt' ? '' : undefined, onClick: () => editTts('localVoiceMode', 'prompt') }, '写提示词合成')) : null,
+                            localMode === 'clone'
+                              ? h('div', { style: { marginTop: '10px' } },
+                                h('div', { className: 'dc-row', style: { marginBottom: '6px' } },
+                                  activeClone
+                                    ? h(Badge, { tone: 'ok' }, '当前克隆样本：' + activeClone.name)
+                                    : h(Badge, { tone: 'warn' }, ttsForm.refAudio ? '已指定本地参考音频' : '请在下方「角色声音」上传 3–30 秒样本并点「用这个声音」')),
+                                h('div', { className: 'dc-row', style: { gap: '10px', alignItems: 'flex-start' } },
+                                  h('div', { style: { flex: '1 1 190px' } },
+                                    h('label', { className: 'dc-label', htmlFor: 'dc-tts-ref' }, '参考音频路径（可选手动填）'),
+                                    h('input', { id: 'dc-tts-ref', className: 'dc-input', value: ttsForm.refAudio || '', placeholder: '下方上传会自动填；或手填绝对路径', onChange: (e) => editTts('refAudio', e.target.value) })),
+                                  h('div', { style: { flex: '1 1 190px' } },
+                                    h('label', { className: 'dc-label', htmlFor: 'dc-tts-reftext' }, '参考音频原文（推荐填）'),
+                                    h('input', { id: 'dc-tts-reftext', className: 'dc-input', value: ttsForm.refText || '', placeholder: '音频里说的原话', onChange: (e) => editTts('refText', e.target.value) }))))
+                              : h('div', { style: { marginTop: '10px' } },
+                                h('div', { className: 'dc-banner', role: 'alert' }, PROMPT_INCONSISTENT_WARNING),
+                                h('label', { className: 'dc-label', style: { marginTop: '4px' }, htmlFor: 'dc-tts-inst' }, '声音风格提示词'),
+                                h('textarea', { id: 'dc-tts-inst', className: 'dc-textarea', style: { minHeight: '72px' }, value: ttsForm.instructions || '', placeholder: '例：清脆温柔的年轻女声，语速偏轻快，带一点笑意', onChange: (e) => editTts('instructions', e.target.value) }))) : null,
+
+                          // 本地 CUDA 自训语音 MCP 客户端配置
+                          ttsForm.provider === 'mcp-local' ? h('div', { style: { marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--cy-line)' } },
+                            h('label', { className: 'dc-label', style: { marginTop: 0 } }, '接入你的本地 CUDA 语音 MCP 服务'),
+                            h('div', { className: 'dc-seg', style: { marginBottom: '10px' } },
+                              h('button', { type: 'button', className: 'dc-seg-btn', 'data-active': (ttsForm.mcpTransport || 'http') === 'http' ? '' : undefined, onClick: () => editTts('mcpTransport', 'http') }, 'HTTP JSON-RPC'),
+                              h('button', { type: 'button', className: 'dc-seg-btn', 'data-active': ttsForm.mcpTransport === 'stdio' ? '' : undefined, onClick: () => editTts('mcpTransport', 'stdio') }, '本地命令（stdio）')),
+                            (ttsForm.mcpTransport || 'http') === 'http'
+                              ? h('div', null,
+                                h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-mcp-url' }, 'MCP HTTP 地址'),
+                                h('input', { id: 'dc-mcp-url', className: 'dc-input', value: ttsForm.mcpUrl || '', placeholder: '例：http://127.0.0.1:8765/mcp', onChange: (e) => editTts('mcpUrl', e.target.value) }))
+                              : h('div', null,
+                                h('div', { className: 'dc-row', style: { gap: '10px' } },
+                                  h('div', { style: { flex: '1 1 130px' } },
+                                    h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-mcp-cmd' }, '启动命令'),
+                                    h('input', { id: 'dc-mcp-cmd', className: 'dc-input', value: ttsForm.mcpCommand || '', placeholder: 'python 或 node', onChange: (e) => editTts('mcpCommand', e.target.value) })),
+                                  h('div', { style: { flex: '2 1 200px' } },
+                                    h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-mcp-args' }, '参数（空格分隔）'),
+                                    h('input', { id: 'dc-mcp-args', className: 'dc-input', value: ttsForm.mcpArgs || '', placeholder: '/path/to/my_cuda_tts_mcp.py', onChange: (e) => editTts('mcpArgs', e.target.value) }))),
+                                h('label', { className: 'dc-label', htmlFor: 'dc-mcp-cwd' }, '工作目录（可选）'),
+                                h('input', { id: 'dc-mcp-cwd', className: 'dc-input', value: ttsForm.mcpCwd || '', placeholder: '留空使用默认工作目录', onChange: (e) => editTts('mcpCwd', e.target.value) })),
+                            h('div', { className: 'dc-row', style: { marginTop: '10px', gap: '8px', alignItems: 'flex-end' } },
+                              h('div', { style: { flex: '1 1 180px' } },
+                                h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-mcp-tool' }, '合成工具名（留空自动匹配）'),
+                                mcpProbe && Array.isArray(mcpProbe.tools) && mcpProbe.tools.length
+                                  ? h('select', { id: 'dc-mcp-tool', className: 'dc-select', value: ttsForm.mcpTool || '', onChange: (e) => editTts('mcpTool', e.target.value) },
+                                      h('option', { value: '' }, '（自动识别 tts/synthesize 工具）'),
+                                      mcpProbe.tools.map((t) => h('option', { key: t.name, value: t.name }, t.name + (t.description ? ' — ' + t.description.slice(0, 28) : ''))))
+                                  : h('input', { id: 'dc-mcp-tool', className: 'dc-input', value: ttsForm.mcpTool || '', placeholder: '例：tts_synthesize', onChange: (e) => editTts('mcpTool', e.target.value) })),
+                              h(Btn, { icon: 'search', disabled: busy['mcp-probe'], onClick: probeMcpTools }, busy['mcp-probe'] ? '探测中…' : '探测 MCP 工具')),
+                            mcpProbe ? h('div', { className: 'dc-banner', 'data-tone': mcpProbe.ok ? 'ok' : 'err', style: { marginTop: '8px', marginBottom: 0 } },
+                              mcpProbe.ok ? `已连接 MCP 服务，发现 ${(mcpProbe.tools || []).length} 个工具：${(mcpProbe.tools || []).map((t) => t.name).join('、') || '无'}` : ('连接失败：' + String(mcpProbe.error || '请检查地址或命令'))) : null) : null,
+
+                          // 云端 API Key / Base URL / Workspace
+                          !ttsLocal && ttsForm.provider !== 'deepseek' ? h('div', null,
+                            h('label', { className: 'dc-label', htmlFor: 'dc-tts-key' }, 'API Key（只存本机，不回显）'),
+                            h('div', { className: 'dc-row' },
+                              h('input', { id: 'dc-tts-key', className: 'dc-input', type: 'password', value: ttsKey, placeholder: tts && tts.hasKey ? '已保存 ' + tts.keyHint + '（留空不改）' : 'sk-…', onChange: (e) => setTtsKey(e.target.value), autoComplete: 'off' }),
+                              h(Btn, { icon: 'save', disabled: busy.tts, onClick: () => saveTts({}) }, '保存'))) : null,
+                          !['qwen3-local', 'mcp-local'].includes(ttsForm.provider) ? h('div', null,
+                            h('label', { className: 'dc-label', htmlFor: 'dc-tts-base' }, ttsForm.provider === 'custom-http' ? '接口完整地址' : (ttsLocal ? '服务地址（本机托管启动后自动填；连局域网可改 IP）' : 'Base URL')),
+                            h('div', { className: 'dc-row' },
+                              h('input', { id: 'dc-tts-base', className: 'dc-input', value: ttsForm.baseUrl || '', placeholder: (ttsPreset && ttsPreset.baseUrl) || 'http://127.0.0.1:8000/v1', onChange: (e) => { setTtsProbe(null); editTts('baseUrl', e.target.value) } }),
+                              ttsLocal ? h(Btn, { icon: 'link', disabled: busy['tts-test'], onClick: testTts }, busy['tts-test'] ? '连接中…' : '测试连接') : null)) : null,
+                          ttsProbe ? h('div', { className: 'dc-banner', 'data-tone': ttsProbe.ok ? 'ok' : 'err', style: { marginTop: '8px', marginBottom: 0 }, role: 'status' },
+                            (ttsProbe.ok ? '能连上：' : '连不上：') + String(ttsProbe.detail || '') + (ttsProbe.voices && ttsProbe.voices.length ? '；可用声音：' + ttsProbe.voices.slice(0, 10).join('、') : '')) : null,
+                          !ttsLocal && String(ttsForm.provider || '').startsWith('dashscope') ? h('div', null,
+                            h('label', { className: 'dc-label', htmlFor: 'dc-tts-ws' }, 'Workspace ID（可选）'),
+                            h('input', { id: 'dc-tts-ws', className: 'dc-input', value: ttsForm.workspace || '', placeholder: '百炼业务空间 ID，留空走默认', onChange: (e) => editTts('workspace', e.target.value) })) : null,
+
+                          // 模型 & 云端/自定义 HTTP 音色（本地开源双模式引擎不再展示冗余内置说话人列表）
+                          !isDualLocal ? h('div', { className: 'dc-row', style: { gap: '10px', alignItems: 'flex-start' } },
+                            ['custom-http', 'deepseek'].includes(ttsForm.provider) ? null : h('div', { style: { flex: '1 1 160px' } },
+                              h('label', { className: 'dc-label', htmlFor: 'dc-tts-model' }, '模型'),
+                              h('input', { id: 'dc-tts-model', className: 'dc-input', value: ttsForm.model || '', placeholder: '模型名', onChange: (e) => editTts('model', e.target.value) })),
+                            h('div', { style: { flex: '1 1 160px' } },
+                              h('label', { className: 'dc-label', htmlFor: 'dc-tts-voice' }, '声音 / 音色'),
+                              h('input', { id: 'dc-tts-voice', className: 'dc-input', list: ttsForm.provider === 'deepseek' ? 'dc-deepseek-voices' : undefined, value: ttsForm.voice || '', placeholder: ttsForm.provider === 'deepseek' ? 'stella（女声）或 tide（男声）' : '', onChange: (e) => editTts('voice', e.target.value) }))) : null,
+                          h('datalist', { id: 'dc-deepseek-voices' }, ['stella', 'tide'].map((x) => h('option', { key: x, value: x }))),
+                          ENGLISH_SAMBERT.test(String(ttsForm.model || '').trim())
+                            ? h('div', { className: 'dc-banner', style: { marginTop: '8px' } }, '「' + String(ttsForm.model).trim() + '」是英文音色，读中文几乎没声音，请改用 sambert-zhida-v1 等中文音色。') : null,
+
+                          ttsForm.provider === 'custom-http' ? h('div', null,
+                            h('label', { className: 'dc-label', htmlFor: 'dc-tts-body' }, 'JSON 请求模板（占位：{{text}} {{voice}} {{lang}} {{instructions}} {{ref_audio}} {{ref_text}}）'),
+                            h('textarea', { id: 'dc-tts-body', className: 'dc-textarea', style: { minHeight: '84px', fontFamily: 'var(--cy-mono)' }, value: ttsForm.customBody || '', placeholder: '{"text": "{{text}}", "speaker": "{{voice}}", "lang": "{{lang}}"}', onChange: (e) => editTts('customBody', e.target.value) }),
+                            h('div', { className: 'dc-row', style: { marginTop: '6px' } },
+                              h('label', { className: 'dc-note', htmlFor: 'dc-tts-field' }, 'JSON 音频字段'),
+                              h('input', { id: 'dc-tts-field', className: 'dc-input', 'data-narrow': '', style: { width: '160px' }, value: ttsForm.customAudioField || '', placeholder: 'audio 或 data.audio', onChange: (e) => editTts('customAudioField', e.target.value) }))) : null,
+
+                          ttsForm.provider !== 'deepseek' ? h('div', { className: 'dc-row', style: { marginTop: '8px', gap: '10px', flexWrap: 'wrap' } },
+                            h('div', { style: { flex: '1 1 130px' } },
+                              h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-tts-lang' }, '语言'),
+                              h('select', { id: 'dc-tts-lang', className: 'dc-select', value: ttsForm.language || 'Auto', onChange: (e) => editTts('language', e.target.value) },
+                                ['Auto', 'Chinese', 'English', 'Japanese', 'Korean', 'Cantonese', 'French', 'German', 'Spanish'].map((x) => h('option', { key: x, value: x }, x)))),
+                            ttsLocal ? h('div', { style: { flex: '0 1 100px' } },
+                              h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-tts-timeout' }, '超时（秒）'),
+                              h('input', { id: 'dc-tts-timeout', className: 'dc-input', type: 'number', min: 10, max: 900, value: String(ttsForm.timeoutSec || 180), onChange: (e) => editTts('timeoutSec', e.target.value) })) : null,
+                            ttsLocal && ttsForm.provider !== 'cosyvoice' && ttsForm.provider !== 'fish-speech' ? h('div', { style: { flex: '0 1 88px' } },
+                              h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-tts-speed' }, '语速'),
+                              h('input', { id: 'dc-tts-speed', className: 'dc-input', type: 'number', step: '0.1', min: 0.5, max: 2, value: String(ttsForm.speed || 1), onChange: (e) => editTts('speed', e.target.value) })) : null,
+                            ['cosyvoice', 'custom-http'].includes(ttsForm.provider) ? h('div', { style: { flex: '0 1 120px' } },
+                              h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-tts-rate' }, 'PCM 采样率'),
+                              h('select', { id: 'dc-tts-rate', className: 'dc-select', value: String(ttsForm.sampleRate || 0), onChange: (e) => editTts('sampleRate', Number(e.target.value)) },
+                                [[0, '自动'], [16000, '16000'], [22050, '22050'], [24000, '24000'], [44100, '44100']].map(([v, l]) => h('option', { key: v, value: String(v) }, l)))) : null) : null,
+
+                          h('div', { className: 'dc-row', style: { marginTop: '14px' } },
+                            h(Btn, { icon: 'save', kind: 'primary', disabled: busy.tts, onClick: () => saveTts({}) }, busy.tts ? '保存中…' : '保存设置'),
+                            h(Btn, { icon: 'refresh', onClick: () => { loadTts(); loadLocalHub(false); loadMcpInfo() } }, '刷新'),
+                            h(Btn, { kind: 'ghost', onClick: () => quickPickVoice('off') }, '切回只发文字')))
+                      })() : (ttsError ? null : h('div', { className: 'dc-empty' }, '读取语音设置中…'))),
+
+                    ttsForm && MANAGED_LOCAL_IDS.includes(ttsForm.provider) ? h(LocalEngineManagerCard, {
+                      engineId: ttsForm.provider,
+                      engineState: localHub && localHub.engines ? localHub.engines[ttsForm.provider] : null,
+                      engCfg: (ttsForm.localEngines && ttsForm.localEngines[ttsForm.provider]) || {},
+                      form: ttsForm,
+                      editEng: editLocalEngine,
+                      editRoot: editTts,
+                      busy,
+                      onInstall: engineInstall,
+                      onCancel: engineCancel,
+                      onStart: engineStart,
+                      onStop: engineStop,
+                      logOpen: localLogOpen,
+                      setLogOpen: setLocalLogOpen,
+                    }) : null,
+
+                    ttsForm && CLONE_LOCAL_IDS.includes(ttsForm.provider) && (!PROMPT_CAPABLE_LOCAL_IDS.includes(ttsForm.provider) || (ttsForm.localVoiceMode || 'clone') === 'clone') ? h(VoiceCloneCard, {
+                      list: voiceList && voiceList.voices,
+                      current: voiceList && voiceList.current,
+                      busy,
+                      onCreate: createVoice,
+                      onUse: useVoice,
+                      onDelete: deleteVoice,
+                      provider: ttsForm.provider,
+                    }) : null,
+
+                    ttsLocal ? h(LocalMcpHubCard, {
+                      mcpInfo,
+                      customModels,
+                      activeCustomId: (ttsForm && ttsForm.customModelId) || '',
+                      busy,
+                      onCopy: copy,
+                      onRefresh: loadMcpInfo,
+                      onRegisterModel: registerCustomModel,
+                      onDeleteModel: deleteCustomModel,
+                      onSelectModel: selectCustomModel,
+                    }) : null),
+
+                  h(Card, { title: '试听与测试', sub: '改完参数直接点「保存并试听」；QQ 语音失败时会自动退回发文字' },
+                    h('textarea', { className: 'dc-textarea', style: { minHeight: '126px' }, value: voiceText, 'aria-label': '要朗读的文字', placeholder: '留空会用默认测试句；也可以自己写一段（Qwen-TTS ≤600字 / DeepSeek ≤1万字 / 本地 ≤2000字）', onChange: (e) => setVoiceText(e.target.value) }),
+                    h('div', { className: 'dc-note', style: { marginTop: '4px', textAlign: 'right' } }, String(voiceText.trim().length) + ' 字'),
+                    h('div', { className: 'dc-row', style: { marginTop: '8px', flexWrap: 'wrap' } },
+                      playing
+                        ? h(Btn, { icon: 'check', kind: 'primary', onClick: stopSpeaking }, '停止播放')
+                        : h(Btn, { icon: 'play', kind: 'primary', disabled: Boolean(voiceBusy) || busy.tts, onClick: () => speak(true) }, voiceBusy === '1' ? '生成中…' : '保存并试听'),
+                      h(Btn, { icon: 'link', disabled: Boolean(voiceBusy) || !ttsReady, onClick: speakToQq }, voiceBusy === 'qq' ? '发送中…' : '发到 QQ 测试'),
+                      h(Btn, { icon: 'refresh', disabled: voiceText === '', onClick: () => setVoiceText('') }, '清空')),
+                    voiceNote ? h('div', { className: 'dc-note', style: { marginTop: '8px' }, role: 'status' }, voiceNote) : null,
+                    h('div', { className: 'dc-note', style: { marginTop: '12px' } },
+                      '· 云端语音（DeepSeek / 百炼）零显卡占用；本地 5 款开源模型仅保留「样本克隆」和「写提示词」双模式。', h('br'),
+                      '· QQ 回复在语音就绪时自动转原生 SILK 发出；未开服务或失败时自动回退文字，不会丢消息。'))))) : null,
 
           tab === 'doctor' ? h('div', { className: 'dc-env' },
-            // 一键安装：整行；步骤横向铺开，一点就展开那一步的日志
-            h('div', { className: 'dc-span-all' },
-              h(Card, {
-                title: '一键安装全部依赖',
-                sub: setupState && setupState.running
-                  ? '正在安装：' + ((setupState.steps || []).find((x) => x.state === 'running') || {}).label
-                  : (setupPlan && setupPlan.every((x) => x.ok) ? '全部就绪' : '按顺序自动装；已就绪的会跳过'),
-                actions: h('div', { className: 'dc-row' },
-                  h(Btn, { icon: 'save', kind: 'primary', disabled: busy['setup-all'] || (setupState && setupState.running), onClick: runAllSetup }, setupState && setupState.running ? '安装中…' : '一键安装全部'),
-                  h(Btn, { icon: 'refresh', onClick: loadSetup }, '刷新')),
-              },
-                h('div', { className: 'dc-note', style: { marginBottom: '8px' } },
-                  '顺序：网速探测 → uv → B站 Python 环境 → dashscope → ffmpeg → yt-dlp →（可选）本地 Qwen3-TTS。',
-                  h('br'), '装每个包之前都会先测网速，自动挑最快的源（国内镜像优先）；点某个步骤可以看它的日志。'),
-                h('div', { className: 'dc-stepgrid' },
-                  (setupState && Array.isArray(setupState.steps) && setupState.steps.length
-                    ? setupState.steps
-                    : (setupPlan || []).map((p) => ({ id: p.id, label: p.label, required: p.required, optional: p.optional, state: p.ok ? 'ok' : 'pending', detail: p.ok ? '已就绪' : '' }))
-                  ).map((row, idx) => {
-                    const state = row.state || 'pending'
-                    const tone = state === 'ok' ? 'ok' : state === 'failed' ? 'warn' : 'neutral'
-                    const text = state === 'ok' ? '就绪' : state === 'running' ? '安装中…' : state === 'failed' ? '失败' : state === 'skipped' ? '跳过' : '未装'
-                    return h('div', {
-                      key: row.id, className: 'dc-stepcard', 'data-state': state, role: 'button', tabIndex: 0,
-                      'aria-label': row.label + '：' + text,
-                      onClick: () => setSetupLogId(setupLogId === row.id ? '' : row.id),
-                      onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSetupLogId(setupLogId === row.id ? '' : row.id) } },
-                    },
-                      h('div', { className: 'dc-step-name' }, (idx + 1) + '. ' + String(row.label || '').replace(/（.*?）/g, '')),
-                      h('div', { className: 'dc-step-meta' },
-                        h(Badge, { tone }, text),
-                        row.ms ? h('span', null, Math.round(row.ms / 1000) + 's') : null,
-                        row.detail ? h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.detail) : null))
-                  })),
-                (() => {
-                  const row = (setupState && Array.isArray(setupState.steps) ? setupState.steps : []).find((x) => x.id === setupLogId)
-                  if (!row) return null
-                  return h('div', null,
-                    h('div', { className: 'dc-row', style: { marginTop: '10px' } },
-                      h('div', { className: 'dc-item-title' }, '日志：' + row.label),
-                      h('div', { style: { flex: 1 } }),
-                      h(Btn, { icon: 'refresh', onClick: () => setSetupLogId('') }, '收起')),
-                    h('pre', { className: 'dc-pre', style: { maxHeight: '220px', marginTop: '6px' } }, row.log || row.hint || row.detail || '（这一步还没有输出）'))
-                })())),
+            // 常驻新手快速上手卡片（完成后固定在「环境」页，支持随时重开 4 步向导）
             h(Card, {
-              title: '环境体检',
-              sub: doctor ? (doctor.ok ? '核心依赖齐了' : '有缺的，按提示补') : '点「重新体检」',
+              title: '新手快速上手进度',
+              sub: envOk && channelOk ? '必配项已完成；人格与语音均为可选，随时可在这里回看或重开完整引导' : '建议先完成必配的 ① 核心依赖 与 ② 接通频道（绑定 QQ 或 绑定 B站）',
+              actions: h(Btn, { icon: 'spark', kind: 'primary', onClick: () => { setWizardStep(0); setShowWizard(true) } }, '打开完整引导页'),
+            },
+              h('div', { className: 'dc-guide' },
+                h('div', { className: 'dc-guide-step', 'data-done': envOk ? '' : undefined },
+                  h('div', { className: 'dc-spread' }, h('div', { className: 'dc-item-title' }, '① 安装核心依赖'), h(Badge, { tone: envOk ? 'ok' : 'warn' }, envOk ? '已完成' : '必配')),
+                  h('div', { className: 'dc-note', style: { flex: 1 } }, envOk ? 'Python、ffmpeg、yt-dlp 等核心依赖已就绪' : '点击下方「一键安装全部」自动补齐'),
+                  h(Btn, { kind: envOk ? undefined : 'primary', disabled: busy['setup-all'] || setupRunning, onClick: runAllSetup }, setupRunning ? '安装中…' : (envOk ? '重新检查' : '一键安装'))),
+                h('div', { className: 'dc-guide-step', 'data-done': channelOk ? '' : undefined },
+                  h('div', { className: 'dc-spread' }, h('div', { className: 'dc-item-title' }, '② 接通频道'), h(Badge, { tone: channelOk ? 'ok' : 'warn' }, channelOk ? '已完成' : '必配')),
+                  h('div', { className: 'dc-note', style: { flex: 1 } }, (qqReady ? 'QQ 已连接' : 'QQ 未绑') + ' · ' + (loggedIn ? 'B站 已登录' : 'B站 未登')),
+                  h('div', { className: 'dc-row', style: { gap: '6px' } },
+                    h(Btn, { kind: qqReady ? undefined : 'primary', onClick: () => setTab('chat') }, '绑定 QQ'),
+                    h(Btn, { kind: loggedIn ? undefined : 'primary', onClick: () => setTab('bili') }, '绑定 B站'))),
+                h('div', { className: 'dc-guide-step', 'data-done': personaOk ? '' : undefined },
+                  h('div', { className: 'dc-spread' }, h('div', { className: 'dc-item-title' }, '③ 角色人格'), h(Badge, { tone: personaOk ? 'ok' : 'neutral' }, personaOk ? '已写' : '可选')),
+                  h('div', { className: 'dc-note', style: { flex: 1 } }, personaOk ? `已写 ${String(draft || '').trim().length} 字；可随时微调` : '可去 aigengtu.com 查找角色提示词'),
+                  h('div', { className: 'dc-row', style: { gap: '6px' } },
+                    h(Btn, { onClick: () => setTab('persona') }, personaOk ? '修改人格' : '去写人格'),
+                    h(Btn, { icon: 'open', kind: 'ghost', onClick: () => window.open(AIGENGTU_URL, '_blank', 'noopener') }, 'aigengtu.com'))),
+                h('div', { className: 'dc-guide-step', 'data-done': '' },
+                  h('div', { className: 'dc-spread' }, h('div', { className: 'dc-item-title' }, '④ 语音设置'), h(Badge, { tone: voiceOk ? 'ok' : 'neutral' }, voiceOk ? '已开启' : '可选')),
+                  h('div', { className: 'dc-note', style: { flex: 1 } }, voiceOk ? `当前方案：${tts && tts.provider}` : '默认只发送文字，也可选云端/本地 CUDA 模型或 MCP'),
+                  h(Btn, { onClick: () => setTab('voice') }, '前往语音设置')))),
+
+            // 一键安装：整行；步骤横向铺开，一点就展开那一步的日志
+            h(Card, {
+              title: '一键安装核心依赖',
+              sub: setupState && setupState.running
+                ? '正在安装：' + ((setupState.steps || []).find((x) => x.state === 'running') || {}).label
+                : (setupPlan && setupPlan.filter((x) => x.required).every((x) => x.ok) ? '核心依赖全部就绪' : '按顺序自动测速择优安装；已就绪的会自动跳过'),
+              actions: h('div', { className: 'dc-row' },
+                h(Btn, { icon: 'save', kind: 'primary', disabled: busy['setup-all'] || (setupState && setupState.running), onClick: runAllSetup }, setupState && setupState.running ? '安装中…' : '一键安装全部'),
+                h(Btn, { icon: 'refresh', onClick: loadSetup }, '刷新')),
+            },
+              h('div', { className: 'dc-stepgrid' },
+                (setupState && Array.isArray(setupState.steps) && setupState.steps.length
+                  ? setupState.steps
+                  : (setupPlan || []).map((p) => ({ id: p.id, label: p.label, required: p.required, optional: p.optional, state: p.ok ? 'ok' : 'pending', detail: p.ok ? '已就绪' : '' }))
+                ).map((row, idx) => {
+                  const state = row.state || 'pending'
+                  const tone = state === 'ok' ? 'ok' : state === 'failed' ? 'warn' : 'neutral'
+                  const text = state === 'ok' ? '就绪' : state === 'running' ? '安装中…' : state === 'failed' ? '失败' : state === 'skipped' ? '跳过' : '未装'
+                  return h('div', {
+                    key: row.id, className: 'dc-stepcard', 'data-state': state, role: 'button', tabIndex: 0,
+                    'aria-label': row.label + '：' + text,
+                    onClick: () => setSetupLogId(setupLogId === row.id ? '' : row.id),
+                    onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSetupLogId(setupLogId === row.id ? '' : row.id) } },
+                  },
+                    h('div', { className: 'dc-step-name' }, (idx + 1) + '. ' + String(row.label || '').replace(/（.*?）/g, '')),
+                    h('div', { className: 'dc-step-meta' },
+                      h(Badge, { tone }, text),
+                      row.ms ? h('span', null, Math.round(row.ms / 1000) + 's') : null,
+                      row.detail ? h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.detail) : null))
+                })),
+              (() => {
+                const row = (setupState && Array.isArray(setupState.steps) ? setupState.steps : []).find((x) => x.id === setupLogId)
+                if (!row) return null
+                return h('div', null,
+                  h('div', { className: 'dc-row', style: { marginTop: '10px' } },
+                    h('div', { className: 'dc-item-title' }, '日志：' + row.label),
+                    h('div', { style: { flex: 1 } }),
+                    h(Btn, { icon: 'refresh', onClick: () => setSetupLogId('') }, '收起')),
+                  h('pre', { className: 'dc-pre', style: { maxHeight: '220px', marginTop: '6px' } }, row.log || row.hint || row.detail || '（这一步还没有输出）'))
+              })()),
+
+            // 去重合并后的单张「运行环境与内置引擎」卡片（剔除已在一键安装卡片展示的重复项）
+            h(Card, {
+              title: '运行环境与内置引擎',
+              sub: '系统/硬件核心状态 + 五大内置引擎与 QQ 网关（已合并去重）',
               actions: h(Btn, { icon: 'refresh', disabled: busy['doctor-check'] || busy['doctor-install'] || busy['doctor-patch'], onClick: checkDoctor }, busy['doctor-check'] ? '体检中…' : '重新体检'),
             },
-              doctor ? h('div', { className: 'dc-checks' },
-                (doctor.checks || []).map((c) => h('div', { key: c.id, className: 'dc-item' },
-                  h('span', { className: 'dc-state-dot', 'data-ok': c.ok ? '' : undefined, role: 'img', 'aria-label': c.ok ? '正常' : '有问题' }),
-                  h('div', { className: 'dc-item-main' },
-                    h('div', { className: 'dc-item-title' }, c.label),
-                    h('div', { className: 'dc-item-sub' }, c.detail + (c.hint ? ' · ' + c.hint : '')),
-                    c.command ? h('code', { className: 'dc-code' }, c.command) : null))))
-                : h('div', { className: 'dc-empty' }, busy['doctor-check'] ? '体检中…' : '还没有体检结果'),
-              !doctor ? null : h('div', { className: 'dc-row', style: { marginTop: '12px', flexWrap: 'wrap' } },
-                h(Btn, { icon: 'save', kind: 'primary', disabled: busy['doctor-install'] || busy['doctor-check'] || busy['doctor-patch'], onClick: installDashscope }, busy['doctor-install'] ? '安装中（最多 3 分钟）…' : '安装 dashscope'),
-                (doctor.checks || []).some((c) => c.id === 'yt-dlp' && !c.ok) ? h(Btn, { icon: 'save', disabled: busy.ytdlp, onClick: installYtdlp }, busy.ytdlp ? '安装 yt-dlp 中…' : '安装 yt-dlp') : null,
-                h(Btn, { icon: 'link', disabled: busy['doctor-patch'] || busy['doctor-check'], onClick: patchQqbot }, busy['doctor-patch'] ? '打补丁中…' : '打 QQ 网关补丁'),
-                h(Btn, { icon: 'refresh', disabled: busy['engines-repair'] || busy['doctor-check'], onClick: repairEngines }, busy['engines-repair'] ? '重新挂载中…' : '一键修复内置引擎'),
-                h(Btn, { icon: 'save', disabled: busy['bili-setup'] || busy['doctor-check'], onClick: setupBili }, busy['bili-setup'] ? '配置中…' : '配置 B站 环境'))),
-            h(Card, { title: '引擎 / 插件', sub: '引擎已内置；QQ 网关单独装' },
               h('div', { className: 'dc-checks' },
                 [
+                  ...(doctor && Array.isArray(doctor.checks) ? doctor.checks.filter((c) => c && !HIDDEN_DOCTOR_IDS.has(c.id)) : []),
                   engineRow('agent-md', 'dsh-agent-md · 项目人格 / QQ 绑定', Boolean(agent), '已加载', ''),
                   engineRow('bili-scroll', 'dsh-bili-scroll · B站 值班', Boolean(bili), '已加载', ''),
                   engineRow('world', 'dsh-world · QQ 专属记忆', Boolean(world), '已加载', ''),
-                  engineRow('meme', 'dsh-meme · 表情包', Boolean(meme), meme ? 'v' + (meme.pluginVersion || '?') : (memeStatus === 'idle' || memeStatus === 'loading' ? '打开「表情包」页后检测' : '没装/没加载'), ''),
-                  { id: 'storyboard', label: 'dsh-video-storyboard · 视频分镜', ok: Boolean(videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed), detail: videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed ? (videoInfo.storyboard.bundled ? '已内置 v' + videoInfo.storyboard.version : '已单独安装 v' + videoInfo.storyboard.version) : (videoInfo ? '没装' : '打开「B站」页后检测'), command: '' },
-                  { id: 'qq', label: 'QQ 网关（companionQq）', ok: qqServiceOk, detail: mem && mem.qqService ? (mem.qqService.available ? '服务已提供' : '服务没提供') : '没检测到', command: 'dsh plugin --profile web add @tencent-connect/dsh-qqbot@latest' },
-                  { id: 'qq-patch', label: 'QQ 网关补丁（companionQq / 语音）', ok: Boolean(mem && mem.qqbotPatch && mem.qqbotPatch.patched), detail: mem && mem.qqbotPatch ? (mem.qqbotPatch.patched ? '已打（' + (mem.qqbotPatch.version || '') + '）' : (mem.qqbotPatch.found ? (mem.qqbotPatch.error || '未打') : '没装 QQ 网关')) : '等待检测', command: '' },
+                  engineRow('meme', 'dsh-meme · 表情包', Boolean(meme), meme ? 'v' + (meme.pluginVersion || '?') : '已随插件内置', ''),
+                  { id: 'storyboard', label: 'dsh-video-storyboard · 视频分镜', ok: Boolean(videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed), detail: videoInfo && videoInfo.storyboard && videoInfo.storyboard.installed ? (videoInfo.storyboard.bundled ? '已内置 v' + videoInfo.storyboard.version : '已单独安装 v' + videoInfo.storyboard.version) : '等待检测', command: '' },
+                  { id: 'qq', label: 'QQ 网关（companionQq）', ok: qqServiceOk, detail: mem && mem.qqService ? (mem.qqService.available ? '服务已提供' : '未提供服务') : '未检测到', command: 'dsh plugin --profile web add @tencent-connect/dsh-qqbot@latest' },
+                  { id: 'qq-patch', label: 'QQ 网关联动补丁', ok: Boolean(mem && mem.qqbotPatch && mem.qqbotPatch.patched), detail: mem && mem.qqbotPatch ? (mem.qqbotPatch.patched ? '已打（' + (mem.qqbotPatch.version || '') + '）' : (mem.qqbotPatch.found ? (mem.qqbotPatch.error || '未打') : '未装 QQ 网关')) : '等待检测', command: '' },
                 ].map((c) => h('div', { key: c.id, className: 'dc-item' },
                   h('span', { className: 'dc-state-dot', 'data-ok': c.ok ? '' : undefined, role: 'img', 'aria-label': c.ok ? '正常' : '有问题' }),
                   h('div', { className: 'dc-item-main' },
                     h('div', { className: 'dc-item-title' }, c.label),
-                    h('div', { className: 'dc-item-sub' }, c.detail),
-                    c.ok ? null : (c.command ? h('code', { className: 'dc-code' }, c.command) : null))))),
-              h('div', { className: 'dc-note', style: { marginTop: '10px' } }, '人格、B站、记忆、表情包、视频分镜随本插件提供；QQ 网关单独安装，本插件会自动打补丁。'))) : null,
+                    h('div', { className: 'dc-item-sub' }, c.detail + (c.hint ? ' · ' + c.hint : '')),
+                    !c.ok && c.command ? h('div', { className: 'dc-row', style: { marginTop: '4px', gap: '6px' } },
+                      h('code', { className: 'dc-code', style: { marginTop: 0, flex: 1 } }, c.command),
+                      h(Btn, { icon: 'copy', kind: 'ghost', onClick: () => copy(c.command, '命令') }, '复制')) : null)))),
+              h('div', { className: 'dc-row', style: { marginTop: '12px', flexWrap: 'wrap' } },
+                doctor && (doctor.checks || []).some((c) => c.id === 'python' && !c.ok)
+                  ? h(Btn, { icon: 'save', kind: 'primary', disabled: busy['doctor-install'] || busy['doctor-check'], onClick: installDashscope }, busy['doctor-install'] ? '安装中…' : '补装 dashscope') : null,
+                h(Btn, { icon: 'link', disabled: busy['doctor-patch'] || busy['doctor-check'], onClick: patchQqbot }, busy['doctor-patch'] ? '打补丁中…' : '打 QQ 网关补丁'),
+                h(Btn, { icon: 'refresh', disabled: busy['engines-repair'] || busy['doctor-check'], onClick: repairEngines }, busy['engines-repair'] ? '修复中…' : '一键修复内置引擎'),
+                h(Btn, { icon: 'save', disabled: busy['bili-setup'] || busy['doctor-check'], onClick: setupBili }, busy['bili-setup'] ? '配置中…' : '重配 B站 Python 环境')))) : null,
+
+          tab === 'appearance' ? h(AppearanceView, {
+            theme: uiTheme,
+            dirty: themeDirty,
+            busy,
+            onPatch: patchTheme,
+            onPickPreset: pickThemePreset,
+            onSave: () => saveUi({ theme: uiTheme }),
+            onResetPreset: resetThemePreset,
+            onResetDefault: resetThemeDefault,
+          }) : null,
 
           tab === 'about' ? h('div', { className: 'dc-grid two' },
-            h(Card, { title: 'dsh-chat-comprehension', sub: '把几套东西收成一个入口' },
+            h(Card, { title: 'dsh-chat-comprehension', sub: '一站式陪伴套件 · 兼容 DSH 0.2.x / 0.3.x' },
               h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
-                '局部人格来自 dsh-agent-md；B站 值班来自 dsh-bili-scroll；记忆来自 dsh-world；表情包来自 dsh-meme；视频分镜来自 dsh-video-storyboard（SAOS-3624）；QQ 网关来自 @tencent-connect/dsh-qqbot；本地语音用通义 Qwen3-TTS（qwen-tts）；QQ 语音编码用 silk-wasm。',
-                h('br'), '本插件只做聚合与界面，各引擎的许可与版权归各自作者所有；本插件以 MIT 发布。'),
-              h('div', { className: 'dc-row', style: { marginTop: '12px' } }, h(Badge, null, mem && mem.version ? 'v' + mem.version : 'v0.5.0'), h(Badge, null, 'MIT'))),
-            h(Card, { title: '发布方式', sub: '装一次就好' },
+                '已内置五大引擎：局部人格（dsh-agent-md）、B站 值班（dsh-bili-scroll）、QQ 专属记忆（dsh-world）、表情包（dsh-meme）、视频分镜（dsh-video-storyboard）；', h('br'),
+                '支持本地语音 CUDA 自动匹配与托管（Qwen3-TTS / vLLM-Omni / CosyVoice / Fish-Speech / GPT-SoVITS）、双向本地 CUDA 语音 MCP 接口，以及可自定义外观参数。', h('br'),
+                '各引擎许可与版权归各自作者所有；本插件以 MIT 发布。'),
+              h('div', { className: 'dc-row', style: { marginTop: '12px' } }, h(Badge, { tone: 'ok' }, mem && mem.version ? 'v' + mem.version : 'v0.6.0'), h(Badge, null, 'DSH 0.3 兼容'), h(Badge, null, 'MCP'), h(Badge, null, 'MIT'))),
+            h(Card, { title: '安装与快速上手', sub: '装一次就好' },
               h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
-                '发布到 npm 后：', h('br'), h('code', null, 'dsh plugin --profile web add dsh-chat-comprehension'), h('br'),
-                '这只装这一层界面；人格、B站、记忆、表情包、视频分镜、QQ 网关这些引擎是可选的独立插件，不会自动装上，缺哪个看「环境」页的命令。', h('br'),
-                '装好之后第一次打开这个页面时按提示扫码登录 B站、扫码绑定 QQ 机器人。'))) : null),
+                '安装本套件：', h('br'), h('code', null, 'dsh plugin --profile web add dsh-chat-comprehension'), h('br'),
+                '首次打开会进入 4 步独立新手引导页（完成后常驻「环境」页）；角色提示词可前往 ',
+                h('a', { href: AIGENGTU_URL, target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--cy-cyan)' } }, 'https://aigengtu.com/'),
+                ' 查找。', h('br'),
+                '在「外观」页可切换配色主题，并调节卡片不透明度、背景模糊度、圆角与字号。'))) : null),
 
           h('div', { 'aria-live': 'polite', 'aria-atomic': 'true' },
             toast ? h('button', { type: 'button', className: 'dc-toast', 'data-tone': toast.tone || '', title: '点一下关掉', onClick: dismissToast }, toast.text) : null)))

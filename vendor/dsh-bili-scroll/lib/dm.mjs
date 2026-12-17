@@ -35,7 +35,7 @@ function headers(cred) {
 }
 
 async function jget(url, cred) {
-  const r = await fetch(url, { headers: headers(cred) })
+  const r = await fetch(url, { headers: headers(cred), signal: AbortSignal.timeout(15_000) })
   const j = await r.json().catch(() => null)
   if (!j || j.code !== 0) throw new Error(`HTTP ${r.status} code=${j?.code} msg=${j?.message || ''}`)
   return j.data || {}

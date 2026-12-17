@@ -123,7 +123,9 @@ function scanGif(buf) {
       }
       if (pos >= buf.length) return null
       const minCodeSize = buf[pos++]
+      if (minCodeSize < 2 || minCodeSize > 11) return null
       const end = skipSubBlocks(buf, pos)
+      if (frames.length >= ANIM_MAX_TOTAL_FRAMES) return null
       // 把数据子块拼成连续字节,方便 LZW 按位读
       const parts = []
       let p = pos
@@ -166,6 +168,9 @@ function scanGif(buf) {
 
 /** LZW 解码:GIF 的变长码(LSB-first),码表最大 4096 项。 */
 function lzwDecode(data, minCodeSize, pixelCount) {
+  if (minCodeSize < 2 || minCodeSize > 11 || pixelCount <= 0 || pixelCount > ANIM_MAX_PIXELS) {
+    return new Uint8Array(Math.max(0, Math.min(pixelCount || 0, ANIM_MAX_PIXELS)))
+  }
   const out = new Uint8Array(pixelCount)
   let outPos = 0
   const clearCode = 1 << minCodeSize
@@ -249,16 +254,20 @@ export function decodeGifFrames(buf, indices) {
   const out = []
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i]
+    if (f.width <= 0 || f.height <= 0 || f.width * f.height > ANIM_MAX_PIXELS) continue
     const before = f.disposal === 3 ? canvas.slice() : null
     const idx = lzwDecode(f.data, f.minCodeSize, f.width * f.height)
     const palette = f.palette
     const palSize = palette ? (palette.length / 3) | 0 : 0
     const transparent = f.transparentIndex >= 0 ? f.transparentIndex : -1
     const draw = (srcRow, dstY) => {
+      if (dstY < 0 || dstY >= f.height || f.top + dstY >= height) return
       const canvasRow = (f.top + dstY) * width + f.left
-      if (dstY >= f.height) return
       for (let x = 0; x < f.width; x++) {
-        const v = idx[srcRow * f.width + x]
+        if (f.left + x >= width) break
+        const srcIdx = srcRow * f.width + x
+        if (srcIdx >= idx.length) break
+        const v = idx[srcIdx]
         if (v === transparent) continue
         if (v >= palSize) continue // 调色板外的索引按透明处理,不让未初始化字节污染图片
         const o = (canvasRow + x) * 4

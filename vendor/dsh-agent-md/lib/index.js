@@ -97,14 +97,28 @@ export function sanitizeLocalNames(list) {
   return names.length > 0 ? names.slice(0, 5) : null
 }
 
-/** 同源闸：挡住浏览器跨源发起的 text/plain 简单请求；无 Origin 的本机客户端放行。 */
+/** 同源闸：挡住浏览器跨源发起的请求；无 Origin 的本机客户端放行，Electron 桌面端需带 x-companion-client。 */
 export function sameOrigin(req) {
   const headers = req.headers ?? {}
-  const site = headers['sec-fetch-site']
+  const site = String(headers['sec-fetch-site'] || '').trim().toLowerCase()
   if (site === 'cross-site' || site === 'same-site') return false
-  const origin = headers.origin
-  if (origin === undefined || origin === '') return true
-  try { return new URL(origin).host === headers.host } catch { return false }
+  const origin = String(headers.origin || '').trim()
+  if (origin === '') return true
+  if (origin === 'null' || /^(file|app|dsh):/i.test(origin)) {
+    return String(headers['x-companion-client'] || '') === '1'
+  }
+  try {
+    const parsed = new URL(origin)
+    if (!/^https?:$/.test(parsed.protocol)) return false
+    return Boolean(headers.host) && parsed.host === headers.host
+  } catch { return false }
+}
+
+/** DSH 0.3.0 远程访问权限检查：若宿主提供 peer 身份，只放行 owner。 */
+export function isOwnerPeer(peer) {
+  if (!peer || typeof peer !== 'object') return true
+  const kind = peer.principal && typeof peer.principal.kind === 'string' ? peer.principal.kind : ''
+  return kind === '' || kind === 'owner'
 }
 
 /** POST 写接口只接受 application/json，挡掉不触发预检的跨源简单请求。 */
@@ -283,24 +297,34 @@ function readBody(req, maxBytes = MAX_FILE_BYTES + 64 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
+    let done = false
+    const fail = (err) => { if (!done) { done = true; reject(err) } }
     req.on('data', (chunk) => {
+      if (done) return
       size += chunk.length
       if (size > maxBytes) {
+        fail(Object.assign(new Error('请求体过大'), { status: 413 }))
         req.destroy()
-        reject(new Error('请求体过大'))
         return
       }
       chunks.push(chunk)
     })
     req.on('end', () => {
+      if (done) return
+      done = true
       try {
         const text = Buffer.concat(chunks).toString('utf8')
-        resolve(text.trim() === '' ? {} : JSON.parse(text))
+        const parsed = text.trim() === '' ? {} : JSON.parse(text)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(Object.assign(new Error('请求体必须是 JSON 对象'), { status: 400 }))
+          return
+        }
+        resolve(parsed)
       } catch (error) {
-        reject(error)
+        reject(Object.assign(new Error('请求体不是有效 JSON'), { status: 400 }))
       }
     })
-    req.on('error', reject)
+    req.on('error', fail)
   })
 }
 
@@ -491,7 +515,8 @@ export function apply(ctx) {
   const apiRoute = {
     kind: 'prefix',
     path: API_PREFIX,
-    handler: async (req, res) => {
+    handler: async (req, res, peer) => {
+      if (!isOwnerPeer(peer)) return sendJson(res, 403, { error: '仅允许本机所有者访问' })
       if (!sameOrigin(req)) return sendJson(res, 403, { error: '跨源请求已拒绝' })
       if (req.method === 'POST' && !isJsonRequest(req)) return sendJson(res, 415, { error: '只接受 application/json 请求体' })
       const route = (req.url ?? '').split('?')[0].slice(API_PREFIX.length) || '/'
@@ -686,8 +711,17 @@ export function apply(ctx) {
           if (scope === 'project') {
             const cwd = String(body.cwd ?? '').trim()
             if (cwd === '') throw Object.assign(new Error('缺少 cwd'), { status: 400 })
-            registerProject(cwd, { active: true })
             const kind = String(body.kind ?? 'stored')
+            if (kind === 'local') {
+              if (!path.isAbsolute(cwd)) throw Object.assign(new Error('项目目录必须是绝对路径'), { status: 400 })
+              try {
+                const st = await fs.stat(cwd)
+                if (!st.isDirectory()) throw new Error('not dir')
+              } catch {
+                throw Object.assign(new Error('目标目录不存在，不会自动创建'), { status: 400 })
+              }
+            }
+            registerProject(cwd, { active: true })
             const file = kind === 'local' ? path.join(cwd, config.localNames[0]) : slugFor(cwd).path
             if (!overwrite && readTextFile(file) !== null && !isEffectivelyEmpty(readTextFile(file) ?? '')) {
               return sendJson(res, 200, { created: false, reason: 'exists', file })
@@ -737,6 +771,13 @@ export function apply(ctx) {
             if (cwd === '') throw Object.assign(new Error('缺少 cwd'), { status: 400 })
             const kind = String(body.kind ?? 'stored')
             if (kind === 'local') {
+              if (!path.isAbsolute(cwd)) throw Object.assign(new Error('项目目录必须是绝对路径'), { status: 400 })
+              try {
+                const st = await fs.stat(cwd)
+                if (!st.isDirectory()) throw new Error('not dir')
+              } catch {
+                throw Object.assign(new Error('目标目录不存在'), { status: 400 })
+              }
               target = path.join(cwd, config.localNames[0])
               if (readTextFile(target) === null) writeTextFile(target, buildTemplate('project', displayNameFor(cwd)))
             } else {

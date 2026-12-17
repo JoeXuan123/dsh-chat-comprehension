@@ -8,7 +8,7 @@
  * 存：<agentsRoot>/chat-workspaces.json  { "<peerKey>": "<绝对路径>" }
  * 读：QQ 网关的会话管理器在建新会话时按 peerKey 取（见 qqbot 补丁 v3）。
  */
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
 import { agentsRoot } from './persona.js'
@@ -31,26 +31,25 @@ export function writeChatWorkspaces(map) {
   const file = chatWorkspacesPath()
   mkdirSync(agentsRoot(), { recursive: true })
   const body = `${JSON.stringify(map, null, 2)}\n`
-  const tmp = `${file}.tmp-${process.pid}`
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`
   writeFileSync(tmp, body, 'utf8')
   try {
-    writeFileSync(file, readFileSync(tmp))
-    unlinkSync(tmp)
+    renameSync(tmp, file)
   } catch {
-    writeFileSync(file, body, 'utf8')
+    try { writeFileSync(file, body, 'utf8') } finally { try { unlinkSync(tmp) } catch { /* ignore */ } }
   }
 }
 
 /** 某个 peer 指定的工作区（没有返回 ''）。 */
 export function chatWorkspaceOf(peerKey) {
   const map = readChatWorkspaces()
-  const cwd = map[peerKey]
+  const cwd = Object.hasOwn(map, peerKey) ? map[peerKey] : ''
   return typeof cwd === 'string' ? cwd : ''
 }
 
 /** 保存；cwd 为空表示清除（回到网关默认）。 */
 export function saveChatWorkspace(peerKey, cwd) {
-  if (typeof peerKey !== 'string' || peerKey.trim() === '') throw Object.assign(new Error('缺少 peerKey'), { status: 400 })
+  if (typeof peerKey !== 'string' || parsePeerKey(peerKey) === null) throw Object.assign(new Error('非法或缺少 peerKey'), { status: 400 })
   const map = readChatWorkspaces()
   const value = String(cwd || '').trim()
   if (value === '') {

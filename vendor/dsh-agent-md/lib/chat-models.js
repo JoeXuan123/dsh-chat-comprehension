@@ -9,11 +9,12 @@
  *   - `agent/created` 时按会话 id 反查 peerKey，命中就 `agent.model.select(...)`，
  *     只影响这个会话，不动全局默认模型。
  */
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { agentsRoot } from './persona.js'
 import { peerKeyForSession, parsePeerKey, readQqSessions } from './chat-persona.js'
+import { readQqPeers } from './qq.js'
 
 export function chatModelsPath() {
   return join(agentsRoot(), 'chat-models.json')
@@ -32,13 +33,12 @@ export function writeChatModels(registry) {
   const file = chatModelsPath()
   mkdirSync(agentsRoot(), { recursive: true })
   const body = `${JSON.stringify(registry, null, 2)}\n`
-  const tmp = `${file}.tmp-${process.pid}`
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`
   writeFileSync(tmp, body, 'utf8')
   try {
-    writeFileSync(file, readFileSync(tmp))
-    unlinkSync(tmp)
+    renameSync(tmp, file)
   } catch {
-    writeFileSync(file, body, 'utf8')
+    try { writeFileSync(file, body, 'utf8') } finally { try { unlinkSync(tmp) } catch { /* ignore */ } }
   }
 }
 
@@ -71,7 +71,7 @@ export function chatModelForSession(sessionId) {
 
 /** 保存一个会话的模型（provider/model 必须非空）。 */
 export function saveChatModel(peerKey, selection) {
-  if (typeof peerKey !== 'string' || peerKey.trim() === '') throw Object.assign(new Error('缺少 peerKey'), { status: 400 })
+  if (typeof peerKey !== 'string' || parsePeerKey(peerKey) === null) throw Object.assign(new Error('非法或缺少 peerKey'), { status: 400 })
   const provider = String(selection?.provider || '').trim()
   const model = String(selection?.model || '').trim()
   if (provider === '' || model === '') throw Object.assign(new Error('provider 和 model 都要填'), { status: 400 })
@@ -89,28 +89,36 @@ export function saveChatModel(peerKey, selection) {
 }
 
 export function removeChatModel(peerKey) {
+  if (typeof peerKey !== 'string' || parsePeerKey(peerKey) === null) throw Object.assign(new Error('非法或缺少 peerKey'), { status: 400 })
   const registry = readChatModels()
-  if (registry[peerKey] !== undefined) {
+  if (Object.hasOwn(registry, peerKey)) {
     delete registry[peerKey]
     writeChatModels(registry)
   }
   return { ok: true }
 }
 
-/** 列出所有 QQ 会话 + 它们各自的模型（给设置页用）。 */
+/** 列出所有 QQ 会话 + 它们各自的模型（给设置页用：合并 prefs、qq-peers 与 chat-models）。 */
 export function listChatModels() {
   const sessions = readQqSessions()
+  const gatewayPeers = readQqPeers()
   const registry = readChatModels()
-  return Object.keys(sessions).map((peerKey) => {
-    const entry = registry[peerKey] || {}
-    return {
+  const keys = new Set([...Object.keys(sessions), ...Object.keys(gatewayPeers), ...Object.keys(registry)])
+  const out = []
+  for (const peerKey of keys) {
+    const meta = parsePeerKey(peerKey)
+    if (meta === null) continue
+    const entry = Object.hasOwn(registry, peerKey) && registry[peerKey] && typeof registry[peerKey] === 'object' ? registry[peerKey] : {}
+    const gw = Object.hasOwn(gatewayPeers, peerKey) ? gatewayPeers[peerKey] : null
+    out.push({
       peerKey,
-      ...(parsePeerKey(peerKey) || {}),
-      sessionId: String(sessions[peerKey] || ''),
+      ...meta,
+      sessionId: String((gw && gw.current) || sessions[peerKey] || ''),
       provider: String(entry.provider || ''),
       model: String(entry.model || ''),
       reasoningEffort: String(entry.reasoningEffort || ''),
       updatedAt: entry.updatedAt || null,
-    }
-  })
+    })
+  }
+  return out
 }

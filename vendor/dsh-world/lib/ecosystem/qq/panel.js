@@ -121,14 +121,31 @@ export function bridgeConsoleUrl(bridgeDir, port) {
  * meant to run, and the token rides in the URL so it lands already logged in.
  */
 export function openInBrowser(url, spawnImpl = spawn) {
+    let safeUrl = '';
     try {
+        if (typeof url !== 'string' || /[\r\n\0]/.test(url))
+            return { error: '打不开浏览器：无效的 URL' };
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+            return { error: '打不开浏览器：只允许打开 http/https 地址' };
+        safeUrl = parsed.href;
+    }
+    catch {
+        return { error: '打不开浏览器：无效的 URL' };
+    }
+    try {
+        let child;
         if (process.platform === 'win32') {
-            // The empty argument is the window title; without it `start` eats the first quoted word.
-            spawnImpl('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+            // Avoid cmd.exe /c start which interprets &, |, ^, % metacharacters in URLs.
+            child = spawnImpl('rundll32.exe', ['url.dll,FileProtocolHandler', safeUrl], { detached: true, stdio: 'ignore', windowsHide: true });
         }
         else {
-            spawnImpl(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+            child = spawnImpl(process.platform === 'darwin' ? 'open' : 'xdg-open', [safeUrl], { detached: true, stdio: 'ignore' });
         }
+        if (child && typeof child.on === 'function')
+            child.on('error', () => {});
+        if (child && typeof child.unref === 'function')
+            child.unref();
         return { opened: true };
     }
     catch (error) {

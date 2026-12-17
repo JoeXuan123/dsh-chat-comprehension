@@ -43,7 +43,7 @@ function pickCookies(list) {
 async function ensureBuvid3(jar) {
   if (jar.buvid3) return jar
   try {
-    const r = await fetch(SPI, { headers: { 'User-Agent': UA } })
+    const r = await fetch(SPI, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) })
     const j = await r.json()
     const v = j?.data?.b_3
     if (v) jar.buvid3 = v
@@ -52,7 +52,7 @@ async function ensureBuvid3(jar) {
 }
 
 export async function loginStart() {
-  const r = await fetch(GEN, { headers: { 'User-Agent': UA } })
+  const r = await fetch(GEN, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) })
   const j = await r.json()
   const data = j?.data
   if (!data?.qrcode_key || !data?.url) throw new Error(`生成二维码失败：${j?.message || '返回里没有 qrcode_key'}`)
@@ -61,7 +61,7 @@ export async function loginStart() {
 
 /** 轮询一次。state: waiting / scanned / ok / expired / unknown */
 export async function loginPoll(key) {
-  const res = await fetch(pollUrl(key), { headers: { 'User-Agent': UA }, redirect: 'manual' })
+  const res = await fetch(pollUrl(key), { headers: { 'User-Agent': UA }, redirect: 'manual', signal: AbortSignal.timeout(15_000) })
   const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : []
   let body = {}
   try { body = await res.json() } catch { /* poll 有时返回空体 */ }

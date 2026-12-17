@@ -1971,11 +1971,49 @@ function reportMeta() {
     if (buf[0] === 0x52 && buf[1] === 0x49) return 'webp'
     return 'jpg'
   }
+  function isBiliCdnUrl(raw) {
+    try {
+      const normalized = String(raw || '').startsWith('//') ? 'https:' + raw : String(raw || '')
+      const u = new URL(normalized)
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return null
+      const h = u.hostname.toLowerCase()
+      if (!/(^|\.)(hdslb\.com|bilibili\.com|bilivideo\.com|biliapi\.net|acgvideo\.com)$/i.test(h)) return null
+      return u.href
+    } catch { return null }
+  }
+  async function readResponseLimited(res, maxBytes) {
+    const cl = Number(res.headers.get('content-length') || 0)
+    if (Number.isFinite(cl) && cl > maxBytes) throw new Error('响应超过大小限制')
+    if (!res.body) {
+      const buf = Buffer.from(await res.arrayBuffer())
+      if (buf.length > maxBytes) throw new Error('响应超过大小限制')
+      return buf
+    }
+    const reader = res.body.getReader()
+    const chunks = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > maxBytes) {
+          try { await reader.cancel() } catch {}
+          throw new Error('响应超过大小限制')
+        }
+        chunks.push(Buffer.from(value))
+      }
+    } finally {
+      try { reader.releaseLock() } catch {}
+    }
+    return Buffer.concat(chunks, total)
+  }
   async function downloadDmImage(url, key) {
-    const r = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0', referer: 'https://message.bilibili.com/' }, signal: AbortSignal.timeout(30_000) })
+    const safeUrl = isBiliCdnUrl(url)
+    if (!safeUrl) throw new Error('拒绝下载非 B站 CDN 图片地址')
+    const r = await fetch(safeUrl, { headers: { 'user-agent': 'Mozilla/5.0', referer: 'https://message.bilibili.com/' }, redirect: 'error', signal: AbortSignal.timeout(30_000) })
     if (!r.ok) throw new Error('下载图片 HTTP ' + r.status)
-    const buf = Buffer.from(await r.arrayBuffer())
-    if (buf.length > 12 * 1024 * 1024) throw new Error('图片超过 12MB')
+    const buf = await readResponseLimited(r, 12 * 1024 * 1024)
     const dir = join(stateDir, 'tmp', 'dm')
     mkdirSync(dir, { recursive: true })
     const file = join(dir, 'dm-' + String(key).replace(/[^0-9a-zA-Z_-]/g, '').slice(0, 40) + '.' + imageExt(buf))
@@ -2057,7 +2095,7 @@ function reportMeta() {
       if (dmReplyRunning) { log('私信回复：上一条还在跑 ⇒ 这条等下一跳'); return { ok: false, busy: true } }
       dmReplyRunning = true
       const savedSid = readDmSession()
-      const args = savedSid ? [...base, '--session-id', savedSid, dmPromptFor(fromUid, text, imageNote)] : [...base, dmPromptFor(fromUid, text)]
+      const args = savedSid ? [...base, '--session-id', savedSid, dmPromptFor(fromUid, text, imageNote)] : [...base, dmPromptFor(fromUid, text, imageNote)]
       log(`私信回复开跑：来自 uid=${fromUid}` + (savedSid ? '（续会话 ' + savedSid.slice(0, 20) + '…）' : '（开新会话）'))
       const startedAt = Date.now()
       const child = spawn(dsh.command, args, {
@@ -2068,6 +2106,10 @@ function reportMeta() {
       const pick = (buf) => { try { appendFileSync(logFile, toText(buf), 'utf8') } catch { /* 丢日志也不能抛 */ } }
       child.stdout?.on('data', pick)
       child.stderr?.on('data', pick)
+      child.on('error', (err) => {
+        dmReplyRunning = false
+        log('私信回复启动失败：' + String(err?.message ?? err))
+      })
       child.on('exit', (code) => {
         dmReplyRunning = false
         log(`私信回复结束（code=${code}）`)
@@ -2501,14 +2543,15 @@ function reportMeta() {
       })
       if (!r.ok) return null
       const j = await r.json()
-      const pic = String(j && j.data && j.data.pic || '')
+      const pic = isBiliCdnUrl(j && j.data && j.data.pic)
       if (!pic) return null
       const img = await fetch(pic, {
         signal: AbortSignal.timeout(10000),
+        redirect: 'error',
         headers: { 'user-agent': 'Mozilla/5.0', referer: 'https://www.bilibili.com/' },
       })
       if (!img.ok) return null
-      const buf = Buffer.from(await img.arrayBuffer())
+      const buf = await readResponseLimited(img, 8 * 1024 * 1024)
       const type = img.headers.get('content-type') || 'image/jpeg'
       return { buf, type }
     } catch (error) { log('取封面失败：' + String(error && error.message || error)); return null }
@@ -2821,12 +2864,12 @@ function reportMeta() {
     }
   }
 
+  let notesSig = ''
   const handle = async (req, res, url) => {
     refreshCfg()
     const path = url.pathname
     // ⭐ 2026-10-21：每条视频一份笔记 —— **宿主拆报告**，不让模型多写一个字（零 token、不会写错）
     const notesDir = join(stateDir, 'reports')
-    let notesSig = ''
     function syncNotes() {
       try {
         const file = join(outDir, dayKey() + '.md')
@@ -2875,10 +2918,15 @@ function reportMeta() {
       const patch = {}
       for (const k of ['perDay', 'peakValley', 'noon', 'night', 'autoComment', 'transcribe', 'asrModel',
         'commentPerRound', 'mentionName', 'dmMode', 'dmUid',
-        'keywords', 'pythonPath', 'dshBin', 'headlessProfile', 'workspace', 'reportLevel', 'replyToComments', 'replyPerRound', 'personaPrompt', 'dmWatch', 'dmWatchMinutes', 'dmReplyPerDay', 'dmOwnerUid',
+        'keywords', 'pythonPath', 'dshBin', 'headlessProfile', 'workspace', 'reportLevel', 'replyToComments', 'replyPerRound', 'personaPrompt',
         'customTimes', 'timeSync', 'focusFollowings', 'focusLimit', 'focusTopicsEnabled', 'focusTopics', 'roundProvider', 'roundModel', 'personaFromPage', 'personaCwd', 'extraPrompt', 'memoryExcerpt',
         'dmWatch', 'dmWatchMinutes', 'dmReplyPerDay', 'dmOwnerUid', 'dmReadImages', 'dmVisionModel']) {
         if (k in body) patch[k] = body[k]
+      }
+      for (const pathKey of ['pythonPath', 'dshBin', 'workspace', 'personaCwd']) {
+        if (pathKey in patch && typeof patch[pathKey] === 'string' && /[\r\n\0]/.test(patch[pathKey])) {
+          return sendJson(res, 400, { ok: false, error: `${pathKey} 包含非法控制字符` })
+        }
       }
       // ⭐⭐ 2.0.4（issue #83）：**服务端空值保护** —— 前端某次自动保存会把空字符串/空数组推上来，
       //    以前照单全收 ⇒ 用户配好的人设/关键词"过一会儿自己变空" ✗
@@ -2977,28 +3025,39 @@ function reportMeta() {
       const what = String(body?.what || 'out')
       // ⭐ 2026-10-21：**打开一个网页**（桌面版里 <a target=_blank> 不一定交给系统浏览器 ⇒ 改成让宿主 shell 打开）
       if (what === 'url') {
-        const u = String(body?.u || '')
-        const onlyHttp = /^https?:\/\//i.test(u)
-        if (!onlyHttp) return sendJson(res, 200, { ok: false, error: '只接受 http(s) 链接' })
+        const rawU = String(body?.u || '')
+        if (/[\r\n\0]/.test(rawU)) return sendJson(res, 400, { ok: false, error: '链接包含非法字符' })
+        let parsedU
+        try { parsedU = new URL(rawU) } catch { return sendJson(res, 400, { ok: false, error: '无效的链接' }) }
+        if (parsedU.protocol !== 'http:' && parsedU.protocol !== 'https:') return sendJson(res, 400, { ok: false, error: '只接受 http(s) 链接' })
+        const safeUrl = parsedU.href
         if (process.platform !== 'win32') {
           const opener = process.platform === 'darwin' ? 'open' : 'xdg-open'
-          spawn(opener, [u], { detached: true, stdio: 'ignore' }).on('error', () => {})
+          spawn(opener, [safeUrl], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref()
+          log('打开网页：' + safeUrl)
           return sendJson(res, 200, { ok: true })
         }
-        spawn('cmd.exe', ['/c', 'start', '', u], { detached: true, stdio: 'ignore' }).on('error', () => {})
-        log('打开网页：' + u)
+        // Avoid cmd.exe /c start which interprets shell metacharacters (&, |, ^, %).
+        spawn('rundll32.exe', ['url.dll,FileProtocolHandler', safeUrl], { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref()
+        log('打开网页：' + safeUrl)
         return sendJson(res, 200, { ok: true })
       }
       const dir = what === 'home' ? stateDir : outDir
-      if (process.platform !== 'win32') return sendJson(res, 200, { ok: false, error: '这个按钮目前只做了 Windows' })
-      // ⭐ 三种方式依次试（PATH 不全时 explorer.exe 会找不到 ✗；spawn 的失败是**异步**的，
-      //    try/catch 抓不到 ⇒ 必须挂 'error' 监听，否则会升级成未捕获异常）
-      // ⭐ 顺序很重要：把**最可能真的弹出窗口**的放第一（cmd start 走 shell 的 ShellExecute ✓）
-      //    并且**不要再传 windowsHide**（2026-10-15 实测：传了以后"成功"但窗口不出现 ✗）
+      if (process.platform !== 'win32') {
+        const opener = process.platform === 'darwin' ? 'open' : 'xdg-open'
+        const err = await new Promise((resolve) => {
+          let done = false
+          let child
+          try { child = spawn(opener, [dir], { detached: true, stdio: 'ignore' }) } catch (e) { resolve(String(e?.message ?? e)); return }
+          child.on('error', (e) => { if (!done) { done = true; resolve(String(e?.message ?? e)) } })
+          setTimeout(() => { if (!done) { done = true; try { child.unref() } catch {} resolve('') } }, 400)
+        })
+        if (!err) return sendJson(res, 200, { ok: true, opened: dir, via: opener })
+        return sendJson(res, 200, { ok: false, error: err, dir })
+      }
       const attempts = [
-        ['cmd.exe', ['/c', 'start', '', dir]],
         [join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [dir]],
-        ['powershell.exe', ['-NoProfile', '-Command', "Start-Process -FilePath '" + dir.replace(/'/g, "''") + "'"]],
+        ['explorer.exe', [dir]],
       ]
       let lastErr = ''
       for (const [cmd, args] of attempts) {
@@ -3163,7 +3222,10 @@ function reportMeta() {
       let reach = false
       let reachDetail = ''
       try {
-        const r = await fetch('https://api.bilibili.com/x/web-interface/nav', { headers: { 'User-Agent': 'Mozilla/5.0' } })
+        const r = await fetch('https://api.bilibili.com/x/web-interface/nav', {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+        })
         reach = r.ok
         reachDetail = 'HTTP ' + r.status
       } catch (e) { reachDetail = String(e?.message ?? e) }
@@ -3229,13 +3291,23 @@ function reportMeta() {
     return sendJson(res, 404, { ok: false, error: `unknown ${req.method} ${path}` })
   }
 
+  const isOwnerPeer = (peer) => {
+    if (!peer || typeof peer !== 'object') return true
+    const kind = peer.principal && typeof peer.principal.kind === 'string' ? peer.principal.kind : ''
+    return kind === '' || kind === 'owner'
+  }
   const sameOriginOk = (req) => {
     try {
+      const sfs = String(req.headers['sec-fetch-site'] || '').toLowerCase()
+      if (sfs === 'cross-site') return false
       const host = String(req.headers.host || '')
       if (!host) return true   // 没有 Host 头 = 不是浏览器/不是外来的 HTTP 请求
       if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)) return false
       const pick = String(req.headers.origin || req.headers.referer || '')
       if (!pick) return true   // 不是浏览器发的（本机脚本/宿主内部）
+      if (pick === 'null' || /^(file|app|dsh):/i.test(pick)) {
+        return req.headers['x-companion-client'] === '1'
+      }
       try {
         const u = new URL(pick)
         // ⭐ 2.0.5（采纳 PR #94）：**端口也要比** —— 只比 hostname 的话，
@@ -3306,7 +3378,11 @@ function reportMeta() {
     ctx.effect(() => ctx.webServer.register({
       kind: 'prefix',
       path: '/api/bili-duty',
-      handler: async (req, res) => {
+      handler: async (req, res, peer) => {
+        if (!isOwnerPeer(peer)) {
+          try { sendJson(res, 403, { ok: false, error: '仅允许本机所有者访问' }) } catch { /* 忽略 */ }
+          return
+        }
         // ① 先过 DSH 的信任栅栏（真鉴权）
         if (fenceReject(req, res)) return
         // ② 再过本机同源（栅栏拿不到时的兜底，也挡浏览器里别的网页）

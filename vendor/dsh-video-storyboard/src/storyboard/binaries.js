@@ -44,6 +44,7 @@ export function mediaCandidates(name, { env = process.env, platform = process.pl
   if (typeof dir === 'string' && dir !== '') add(join(dir, fileName), `env DSH_${upper}_DIR`);
 
   for (const root of roots) {
+    add(join(root, 'companion', 'bin', fileName), `${root}/companion/bin`);
     add(join(root, 'tools', 'ffmpeg', 'bin', fileName), `${root}/tools/ffmpeg/bin`);
     add(join(root, 'bin', fileName), `${root}/bin`);
   }
