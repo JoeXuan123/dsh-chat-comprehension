@@ -28,6 +28,8 @@ export function createToolRegistry(deps: { faults: Faults; logger: { error(...ar
   }
   return {
     attach(agent: Agent): void {
+      for (const prev of alarm.keys()) if (prev !== agent && prev.id === agent.id) alarm.delete(prev);
+      for (const prev of home.keys()) if (prev !== agent && prev.id === agent.id) home.delete(prev);
       const needsAlarm = !alarm.get(agent)?.length, needsHome = deps.isHome(agent) && !home.get(agent)?.length;
       if (!needsAlarm && !needsHome) return;
       try {
@@ -39,7 +41,7 @@ export function createToolRegistry(deps: { faults: Faults; logger: { error(...ar
     },
     forget(agent: Agent): void { alarm.delete(agent); home.delete(agent); deps.faults.clear(`attach:${agent.id}`); },
     /** A rebuilt home takes reach_out from the old one. */
-    releaseOldHomes(): void { for (const [agent, list] of home) if (!deps.isHome(agent)) undo(list); },
+    releaseOldHomes(): void { for (const [agent, list] of home) if (!deps.isHome(agent)) { undo(list); home.delete(agent); } },
     clear(): void {
       for (const list of [...home.values(), ...alarm.values()]) undo(list);
       home.clear(); alarm.clear();

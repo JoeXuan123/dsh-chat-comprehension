@@ -27,8 +27,14 @@
         },
         {
           "group": "v1",
-          "old": "            else {\n                logger.error(`Bot disconnected permanently (${detail}), giving up`);\n            }",
-          "new": "            else {\n                botReady = false;\n                logger.error(`Bot disconnected permanently (${detail}), giving up`);\n            }"
+          "old": [
+            "            else {\n                logger.error(`Bot disconnected permanently (${detail}), giving up`);\n            }",
+            "        else {\n            logger.error(`Bot disconnected permanently (${detail}), giving up`);\n        }"
+          ],
+          "new": [
+            "            else {\n                botReady = false;\n                logger.error(`Bot disconnected permanently (${detail}), giving up`);\n            }",
+            "        else {\n            botReady = false;\n            logger.error(`Bot disconnected permanently (${detail}), giving up`);\n        }"
+          ]
         },
         {
           "group": "v1",
@@ -68,8 +74,14 @@
         },
         {
           "group": "v4",
-          "old": "    const latestReplyTarget = () => {\n        let best = null;",
-          "new": "    // companion-patch:v4 target —— 调用方带了 sessionId 就发回那个会话；没有才退回「最近活跃」\n    const replyTargetFor = (opts) => {\n        const sid = opts && typeof opts === 'object' && opts.sessionId ? String(opts.sessionId) : '';\n        if (sid) {\n            const record = manager.findBySessionId(sid);\n            if (record && record.replyTarget) return record.replyTarget;\n        }\n        return latestReplyTarget();\n    };\n    const latestReplyTarget = () => {\n        let best = null;"
+          "old": [
+            "    const replyTargetFor = (opts) => {\n        const sid = opts && typeof opts === 'object' && opts.sessionId ? String(opts.sessionId) : '';\n        if (sid) {\n            const record = manager.findBySessionId(sid);\n            if (record && record.replyTarget) return record.replyTarget;\n        }\n        return latestReplyTarget();\n    };",
+            "    const latestReplyTarget = () => {\n        let best = null;"
+          ],
+          "new": [
+            "    const replyTargetFor = (opts) => {\n        const sid = opts && typeof opts === 'object' && opts.sessionId ? String(opts.sessionId) : '';\n        if (sid) {\n            const record = manager.findBySessionId(sid);\n            if (record && record.replyTarget) return record.replyTarget;\n            if (typeof manager.deliveryAddress === 'function') {\n                const addr = manager.deliveryAddress(sid);\n                if (addr) return addr;\n            }\n        }\n        return latestReplyTarget();\n    }; // companion-patch:v7 delivery-address",
+            "    // companion-patch:v4 target —— 调用方带了 sessionId 就发回那个会话；没有才退回「最近活跃」\n    const replyTargetFor = (opts) => {\n        const sid = opts && typeof opts === 'object' && opts.sessionId ? String(opts.sessionId) : '';\n        if (sid) {\n            const record = manager.findBySessionId(sid);\n            if (record && record.replyTarget) return record.replyTarget;\n            if (typeof manager.deliveryAddress === 'function') {\n                const addr = manager.deliveryAddress(sid);\n                if (addr) return addr;\n            }\n        }\n        return latestReplyTarget();\n    }; // companion-patch:v7 delivery-address\n    const latestReplyTarget = () => {\n        let best = null;"
+          ]
         },
         {
           "group": "v6",
@@ -78,8 +90,14 @@
         },
         {
           "group": "v6",
-          "old": "                async sendVoice(path, opts) {\n                    try {\n                        if (!botReady) return { ok: false, error: 'QQ 通道未就绪' };\n                        const target = replyTargetFor(opts);\n                        if (!target) return { ok: false, error: '还没有 QQ 聊天目标（先在 QQ 里给机器人发一条消息）' };\n                        await bot.sendVoice(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) });\n                        return { ok: true };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: sendVoice 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n",
-          "new": "                async sendVoice(path, opts) {\n                    try {\n                        if (!botReady) return { ok: false, error: 'QQ 通道未就绪' };\n                        const target = replyTargetFor(opts);\n                        if (!target) return { ok: false, error: '还没有 QQ 聊天目标（先在 QQ 里给机器人发一条消息）' };\n                        await bot.sendVoice(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) });\n                        return { ok: true };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: sendVoice 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n\n                // companion-patch:v6 sessions —— 人格 / 工作区改动立刻生效：有活会话就 fork 到新目录（保留历史），\n                // 没有活会话就换一个新 sessionId，下一条消息按新配置重建。\n                async resetSession(peerKey) {\n                    try {\n                        const parts = String(peerKey || '').split(':');\n                        if (parts.length < 4 || parts[0] !== 'qqbot') return { ok: false, error: '不是 QQ 会话 key' };\n                        const key = String(peerKey);\n                        const scope = parts[2];\n                        const peerId = parts.slice(3).join(':');\n                        const record = typeof manager.getSessionRecord === 'function' ? manager.getSessionRecord(scope, peerId) : undefined;\n                        if (record) {\n                            await manager.rebuildSession(record, {});\n                            return { ok: true, rebuilt: true, sessionId: record.sessionId };\n                        }\n                        const fresh = String(manager.deriveSessionId(key + ':reset:' + Date.now()));\n                        manager.modelResolver.setSessionId(key, fresh);\n                        return { ok: true, rebuilt: false, sessionId: fresh };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: resetSession 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n                // companion-patch:v6 default-model —— 默认模型改完，正开着的 QQ 会话也立刻切（有单独指定模型的不动）\n                async applyDefaultModel() {\n                    try {\n                        const route = companionDefaultRoute();\n                        if (!route) return { ok: false, error: '还没有设置 QQ 默认模型' };\n                        let changed = 0;\n                        for (const record of manager.sessions.values()) {\n                            if (!record || !record.agent || !record.agent.model || typeof record.agent.model.select !== 'function') continue;\n                            if (typeof manager.modelResolver.hasOverride === 'function' && manager.modelResolver.hasOverride(record.sessionKey)) continue;\n                            record.agent.model.select(route);\n                            changed += 1;\n                        }\n                        return { ok: true, changed };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: applyDefaultModel 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n"
+          "old": [
+            "const fresh = String(manager.deriveSessionId(key + ':reset:' + Date.now()));",
+            "                async sendVoice(path, opts) {\n                    try {\n                        if (!botReady) return { ok: false, error: 'QQ 通道未就绪' };\n                        const target = replyTargetFor(opts);\n                        if (!target) return { ok: false, error: '还没有 QQ 聊天目标（先在 QQ 里给机器人发一条消息）' };\n                        await bot.sendVoice(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) });\n                        return { ok: true };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: sendVoice 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n"
+          ],
+          "new": [
+            "const fresh = typeof manager.deriveSessionId === 'function' ? String(manager.deriveSessionId(key + ':reset:' + Date.now())) : ('session-' + (typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('node:crypto').randomUUID() : (Date.now().toString(36) + '-' + Math.random().toString(16).slice(2)))); // companion-patch:v7 session-id",
+            "                async sendVoice(path, opts) {\n                    try {\n                        if (!botReady) return { ok: false, error: 'QQ 通道未就绪' };\n                        const target = replyTargetFor(opts);\n                        if (!target) return { ok: false, error: '还没有 QQ 聊天目标（先在 QQ 里给机器人发一条消息）' };\n                        await bot.sendVoice(resolveReplyTarget(target, replyLimiter, false), { localPath: String(path) });\n                        return { ok: true };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: sendVoice 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n\n                // companion-patch:v6 sessions —— 人格 / 工作区改动立刻生效：有活会话就 fork 到新目录（保留历史），\n                // 没有活会话就换一个新 sessionId，下一条消息按新配置重建。\n                async resetSession(peerKey) {\n                    try {\n                        const parts = String(peerKey || '').split(':');\n                        if (parts.length < 4 || parts[0] !== 'qqbot') return { ok: false, error: '不是 QQ 会话 key' };\n                        const key = String(peerKey);\n                        const scope = parts[2];\n                        const peerId = parts.slice(3).join(':');\n                        const record = typeof manager.getSessionRecord === 'function' ? manager.getSessionRecord(scope, peerId) : undefined;\n                        if (record) {\n                            await manager.rebuildSession(record, {});\n                            return { ok: true, rebuilt: true, sessionId: record.sessionId };\n                        }\n                        const fresh = typeof manager.deriveSessionId === 'function' ? String(manager.deriveSessionId(key + ':reset:' + Date.now())) : ('session-' + (typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('node:crypto').randomUUID() : (Date.now().toString(36) + '-' + Math.random().toString(16).slice(2)))); // companion-patch:v7 session-id\n                        manager.modelResolver.setSessionId(key, fresh);\n                        return { ok: true, rebuilt: false, sessionId: fresh };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: resetSession 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n                // companion-patch:v6 default-model —— 默认模型改完，正开着的 QQ 会话也立刻切（有单独指定模型的不动）\n                async applyDefaultModel() {\n                    try {\n                        const route = companionDefaultRoute();\n                        if (!route) return { ok: false, error: '还没有设置 QQ 默认模型' };\n                        let changed = 0;\n                        for (const record of manager.sessions.values()) {\n                            if (!record || !record.agent || !record.agent.model || typeof record.agent.model.select !== 'function') continue;\n                            if (typeof manager.modelResolver.hasOverride === 'function' && manager.modelResolver.hasOverride(record.sessionKey)) continue;\n                            record.agent.model.select(route);\n                            changed += 1;\n                        }\n                        return { ok: true, changed };\n                    } catch (err) {\n                        logger.warn(`im-qqbot: applyDefaultModel 失败（已兜住）：${err instanceof Error ? err.message : String(err)}`);\n                        return { ok: false, error: err instanceof Error ? err.message : String(err) };\n                    }\n                },\n"
+          ]
         }
       ]
     },
@@ -138,8 +156,14 @@
         },
         {
           "group": "v4",
-          "old": "        this.sessions.set(key, record);\n        return record;\n    }",
-          "new": "        this.sessions.set(key, record);\n        companionRecordPeer(key, sessionId); // companion-patch:v4 peers\n        return record;\n    }"
+          "old": [
+            "        this.sessions.set(key, record);\n        return record;\n    }",
+            "        this.sessions.set(key, record);\n        // 挂载到对应工作区（侧边栏可见性）；fail-soft、异步执行，不阻塞消息处理。\n        // 宿主只在客户端 session.create RPC 时挂载会话，插件会话不走那条路径，\n        // 闲置回收后会从侧边栏消失（详见 host/adapter.ts 的 attachSessionToWorkspace）。\n        // cwd 必须与 meta.cwd 同源（workspaceDir()），否则 attachSession 的\n        // header.cwd 校验（realpath 后须等于工作区 path）会失败。\n        void this.host.attachSessionToWorkspace(sessionId, this.workspaceDir());\n        return record;\n    }"
+          ],
+          "new": [
+            "        this.sessions.set(key, record);\n        companionRecordPeer(key, sessionId); // companion-patch:v4 peers\n        return record;\n    }",
+            "        this.sessions.set(key, record);\n        companionRecordPeer(key, sessionId); // companion-patch:v4 peers\n        // 挂载到对应工作区（侧边栏可见性）；fail-soft、异步执行，不阻塞消息处理。\n        // 宿主只在客户端 session.create RPC 时挂载会话，插件会话不走那条路径，\n        // 闲置回收后会从侧边栏消失（详见 host/adapter.ts 的 attachSessionToWorkspace）。\n        // cwd 必须与 meta.cwd 同源（workspaceDir()），否则 attachSession 的\n        // header.cwd 校验（realpath 后须等于工作区 path）会失败。\n        void this.host.attachSessionToWorkspace(sessionId, agent?.session?.header?.cwd || companionWorkspace(key) || this.workspaceDir()); // companion-patch:v7 workspace\n        return record;\n    }"
+          ]
         },
         {
           "group": "v4",
@@ -167,12 +191,28 @@
           "new": "        if (this.config.provider && this.config.model) {\n            return { provider: this.config.provider, model: this.config.model };\n        }\n        // companion-patch:v6 default-model —— 恢复已有 QQ 会话时也用这个默认模型\n        const companion = companionDefaultModel();\n        if (companion) return companion;\n        return this.resolveDefault();\n    }"
         }
       ]
+    },
+    {
+      "file": "media/send-file-tool.js",
+      "steps": [
+        {
+          "group": "v7",
+          "old": "            if (replyTarget === undefined) {\n                throw new Error('qqbot_send_file: 无法确定发送目标，请显式传 target 参数');\n            }",
+          "new": "            // companion-patch:v7 target —— 非 QQ 入口（桌面续聊 / dsh-world 定时唤醒）按 sessionId 反查绑定对端\n            if (replyTarget === undefined && exec?.agent?.id) {\n                if (typeof manager.deliveryAddress === 'function') {\n                    replyTarget = manager.deliveryAddress(exec.agent.id);\n                }\n                if (replyTarget === undefined && manager.modelResolver?.prefs?.sessionIds) {\n                    for (const [k, sid] of manager.modelResolver.prefs.sessionIds.entries()) {\n                        if (sid !== exec.agent.id) continue;\n                        const m = /^qqbot:([^:]+):(c2c|group):(.+)$/.exec(k);\n                        if (m && m[1] === config.appId && m[3]) {\n                            replyTarget = { scope: m[2], targetId: m[3] };\n                            break;\n                        }\n                    }\n                }\n            }\n            if (replyTarget === undefined) {\n                throw new Error('qqbot_send_file: 无法确定发送目标，请显式传 target 参数');\n            }"
+        },
+        {
+          "group": "v7",
+          "old": "            // 2. 校验文件 + 路径白名单\n            const absPath = resolve(file_path);\n            if (!isPathAllowed(absPath, config.sendFile, cwd)) {\n                throw new Error(`qqbot_send_file: file_path 不在允许的目录内: ${absPath}`);\n            }",
+          "new": "            // 2. 校验文件 + 路径白名单（companion-patch:v7 —— 同步放行当前会话工作目录，如每聊天工作区 / 绑定的桌面或 room 目录）\n            const absPath = resolve(file_path);\n            const sessionCwd = typeof exec?.agent?.session?.header?.cwd === 'string' ? exec.agent.session.header.cwd.trim() : '';\n            if (!isPathAllowed(absPath, config.sendFile, cwd) && !(sessionCwd !== '' && isPathAllowed(absPath, config.sendFile, sessionCwd))) {\n                throw new Error(`qqbot_send_file: file_path 不在允许的目录内: ${absPath}（仅允许 ~/.dsh-qqbot/media、当前会话工作目录或 extraRoots 内文件）`);\n            }"
+        }
+      ]
     }
   ],
   "versions": [
     "0.5.3",
     "0.5.4",
-    "0.5.5"
+    "0.5.5",
+    "0.5.6"
   ],
-  "level": 6
+  "level": 7
 }

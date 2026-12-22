@@ -284,8 +284,16 @@ export function createLifeRuntime(deps) {
                 return undefined;
             } }, descriptions: alarmDescriptions(alarmMessages(), templateValues()) }),
     });
-    const attach = (agent) => { if (!stopped && belongsToWorld(agent.session, config))
+    const isOrdinary = (session) => session.header.origin !== 'subagent' && (session.header.delegationDepth ?? 0) === 0;
+    const isWorldOrHome = (session) => isOrdinary(session) && (session.id === state.homeSessionId || belongsToWorld(session, config));
+    const attach = (agent) => { if (!stopped && isWorldOrHome(agent.session))
         tools.attach(agent); };
+    const reattachAll = () => {
+        if (stopped)
+            return;
+        for (const agent of ctx.agents.list())
+            attach(agent);
+    };
     const home = createHome({
         host, roomDir: options.roomDir, agentPreset: config.agentPreset, title: homeTitle(names), roomTitle: roomTitle(names), faults, logger: ctx.logger,
         current: () => state.homeSessionId,
@@ -302,7 +310,9 @@ export function createLifeRuntime(deps) {
     const journal = createJournal({ store, faults, roomDir: options.roomDir, logger: ctx.logger });
     /** `resumed`: started again from the console; unless an alarm of her own is pending, she is told she is back. */
     async function start(options = {}) {
-        disposers.push(ctx.on('agent/created', ({ agent }) => { attach(agent); return undefined; }), ctx.on('agent/disposed', ({ agent }) => tools.forget(agent)), ctx.on('agent/inbox/inserted', ({ agent, message: inserted }) => {
+        disposers.push(ctx.on('agent/created', ({ agent }) => { attach(agent); return undefined; }, { global: true }), ctx.on('agent/disposed', ({ agent }) => tools.forget(agent), { global: true }), ctx.on('agent/inbox/inserted', ({ agent, message: inserted }) => {
+            // Re-ensure tools are attached before the turn opens and ToolStep.capture snapshots declarations.
+            attach(agent);
             // Her partner's words reach her at the next step, like being called while busy.
             if (agent.id !== state.homeSessionId || inserted.source.kind !== 'user' || agent.status !== 'running')
                 return;
@@ -310,9 +320,14 @@ export function createLifeRuntime(deps) {
                 return;
             agent.inbox.remove(inserted.id);
             agent.steer(inserted);
-        }), ctx.on('session/event', (session, event) => {
-            if (!belongsToWorld(session, config))
+        }, { global: true }), ctx.on('session/event', (session, event) => {
+            if (!isWorldOrHome(session))
                 return;
+            if (event.type === 'turn/start') {
+                const live = ctx.agents.get(session.id);
+                if (live)
+                    attach(live);
+            }
             journal.world(session, event);
             if (session.id !== state.homeSessionId)
                 return;
@@ -327,9 +342,8 @@ export function createLifeRuntime(deps) {
             fallbackAlarm();
             // A stopped or failed turn is not her deciding she is done.
             askIfDoneEarly(event.data.reason.kind === 'completed');
-        }));
-        for (const agent of ctx.agents.list())
-            attach(agent);
+        }, { global: true }));
+        reattachAll();
         if (!state.review) {
             state.review = nextReview(clock(), timeZone);
             record(() => store.write(state));
@@ -364,7 +378,7 @@ export function createLifeRuntime(deps) {
         tools.clear();
     }
     return {
-        start, stop, planNext, checkAlarm, cancelAlarm, deliver,
+        start, stop, planNext, checkAlarm, cancelAlarm, deliver, reattachAll,
         snapshot: () => ({ homeSessionId: state.homeSessionId, alarm: state.alarm, review: state.review, spend: state.spend, faults: faults.list() }),
         /** Resolves once no alarm delivery is in flight (its durability flush can outlast the turn it starts). */
         settled: async () => { while (delivery)
