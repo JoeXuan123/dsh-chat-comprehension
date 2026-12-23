@@ -128,8 +128,8 @@ export function createWorldRuntime(ctx: Context, config: WorldConfig, store: Arc
         if (state && compacted) state.reload = true;
         if (compacted) prompts?.refresh(session);
         if (event.type === 'assistant/message' || event.type === 'turn/end' || event.type === 'turn/start' || event.type === 'compaction/end' || (event.type === 'user/message' && event.data.source.kind === 'user')) void archive.schedule(session.id).catch(() => {});
-      }));
-      disposers.push(ctx.on('agent/created', async ({ agent }) => { prompts?.add(agent); await attach(agent); return undefined; }));
+      }, { global: true }));
+      disposers.push(ctx.on('agent/created', async ({ agent }) => { prompts?.add(agent); await attach(agent); return undefined; }, { global: true }));
       // Admitted ahead of the step's new input; the host's own admission order (contexts, time-context last) is kept.
       disposers.push(ctx.on('agent/pre-step', async (payload, next) => {
         const decision = await next();
@@ -143,7 +143,7 @@ export function createWorldRuntime(ctx: Context, config: WorldConfig, store: Arc
         if (!block) { state.reload = false; return decision; }
         state.pendingId = block.id;
         return { ...decision, messages: [block, ...decision.messages] };
-      }));
+      }, { global: true }));
       disposers.push(ctx.on('llm/stream', async function* (request, next) {
         const agent = isAgentLoopRequest(request) && request.sessionId ? ctx.agents.get(request.sessionId) : undefined;
         const owned = agent && belongsToWorld(agent.session, config);
@@ -167,6 +167,9 @@ export function createWorldRuntime(ctx: Context, config: WorldConfig, store: Arc
     })();
   }
   /** Re-read the selected sessions after the QQ binding changes, so earlier conversations are archived before the next turn. */
-  const refreshScope = () => archive.catchUp();
+  const refreshScope = async () => {
+    await archive.catchUp();
+    for (const agent of ctx.agents.list()) { prompts?.add(agent); await attach(agent); }
+  };
   return { start, retryCatchUp, refreshScope, flush: archive.flush, stop, faults: () => faults.list() };
 }

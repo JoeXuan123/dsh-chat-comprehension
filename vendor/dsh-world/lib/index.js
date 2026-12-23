@@ -114,6 +114,7 @@ export async function apply(ctx, config) {
     });
     let memory;
     let stopLifeLine;
+    let reattachLife;
     async function startMemory(fresh) {
         if (memory)
             return;
@@ -153,6 +154,7 @@ export async function apply(ctx, config) {
                 return;
             lastMtime = mtime;
             void memory?.refreshScope().catch(error => ctx.logger.warn(error));
+            reattachLife?.();
         };
         tick();
         scopeWatch = setInterval(tick, 3000);
@@ -212,7 +214,7 @@ export async function apply(ctx, config) {
             await wechatClosing;
             const groupSessions = createChannelSessions({ ctx: lifeCtx, host, store, roomDir: options.roomDir, roomTitle: roomTitle(names()), agentPreset: config.agentPreset });
             channels = groupSessions;
-            wechat = createWechatModule({ ctx: lifeCtx, worldId: config.worldId, acceptAgent: agent => belongsToWorld(agent.session, config), home: identity => identity.conversationType === 'group' ? groupSessions.open(identity) : current.home(), origin: () => host.origin(), file: join(worldDir, 'wechat.json'), incomingDir: join(worldDir, 'wechat-incoming'), allowedHosts: config.allowedHosts, settings: () => ({ contextMessages: power.wechatContext(), bufferSeconds: power.wechatBufferSeconds() }),
+            wechat = createWechatModule({ ctx: lifeCtx, worldId: config.worldId, acceptAgent: agent => belongsToWorld(agent.session, memoryConfig), home: identity => identity.conversationType === 'group' ? groupSessions.open(identity) : current.home(), origin: () => host.origin(), file: join(worldDir, 'wechat.json'), incomingDir: join(worldDir, 'wechat-incoming'), allowedHosts: config.allowedHosts, settings: () => ({ contextMessages: power.wechatContext(), bufferSeconds: power.wechatBufferSeconds() }),
                 ...createWechatRecorder(store, config.worldId, includesSession) });
             wechat.start();
             unregisterWechat = webServer.register(wechat.route);
@@ -240,9 +242,10 @@ export async function apply(ctx, config) {
                 await lifeStop;
                 const outlets = config.outlets.map(outlet => createOutlet(outlet, () => host.origin()));
                 const notifier = { ...(config.toast && toastSupported() ? { toast: windowsToast() } : {}), outlets };
-                const current = createLifeRuntime({ ctx: lifeCtx, config: { ...config, companionName: names().companion }, options, store: lifeStore, host, notifier, dailyBudget: power.dailyBudget });
+                const current = createLifeRuntime({ ctx: lifeCtx, config: { ...memoryConfig, companionName: names().companion }, options, store: lifeStore, host, notifier, dailyBudget: power.dailyBudget });
                 life = current;
                 isHome = current.isHome;
+                reattachLife = current.reattachAll;
                 if (config.bridge) {
                     bridge = createBridge({ ctx: lifeCtx, home: () => current.home(), outlets, origin: () => host.origin(), file: join(worldDir, 'bridge.json'), name: names().companion });
                     bridge.start();
@@ -261,6 +264,7 @@ export async function apply(ctx, config) {
         }
         function stopLife() {
             isHome = id => id === storedHome();
+            reattachLife = undefined;
             bridge?.stop();
             life?.stop();
             const closingWechat = stopWechat();

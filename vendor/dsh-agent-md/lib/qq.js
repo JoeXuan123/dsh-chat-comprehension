@@ -316,7 +316,7 @@ function readJson(file) {
 /** 原子写：先写 .tmp 再 rename，避免网关读到半截 JSON。 */
 function writeJson(file, value) {
   mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.tmp-${process.pid}`
+  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(16).slice(2, 10)}`
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
   renameSync(tmp, file)
 }
@@ -408,7 +408,7 @@ export async function resetQqPeerSession(ctx, peerKey) {
   } catch { /* 老补丁没有这个方法 */ }
   try {
     const prefs = readQqPrefs()
-    prefs.sessionIds[key] = randomUUID()
+    prefs.sessionIds[key] = `session-${randomUUID()}`
     writeQqPrefs(prefs)
     const { entry } = findQqEntry(ctx)
     await stopGatewayEntry(entry)

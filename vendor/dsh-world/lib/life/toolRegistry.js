@@ -33,6 +33,12 @@ export function createToolRegistry(deps) {
     }
     return {
         attach(agent) {
+            for (const prev of alarm.keys())
+                if (prev !== agent && prev.id === agent.id)
+                    alarm.delete(prev);
+            for (const prev of home.keys())
+                if (prev !== agent && prev.id === agent.id)
+                    home.delete(prev);
             const needsAlarm = !alarm.get(agent)?.length, needsHome = deps.isHome(agent) && !home.get(agent)?.length;
             if (!needsAlarm && !needsHome)
                 return;
@@ -52,8 +58,10 @@ export function createToolRegistry(deps) {
         forget(agent) { alarm.delete(agent); home.delete(agent); deps.faults.clear(`attach:${agent.id}`); },
         /** A rebuilt home takes reach_out from the old one. */
         releaseOldHomes() { for (const [agent, list] of home)
-            if (!deps.isHome(agent))
-                undo(list); },
+            if (!deps.isHome(agent)) {
+                undo(list);
+                home.delete(agent);
+            } },
         clear() {
             for (const list of [...home.values(), ...alarm.values()])
                 undo(list);

@@ -17,6 +17,7 @@ window.__ModuleLoader__.load({
     const WORLD = '/dsh-world'
 
     let CTX = null
+    let CLIENT_CONN = null
 
     function service(name) {
       if (!CTX) return null
@@ -53,6 +54,113 @@ window.__ModuleLoader__.load({
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body || {}),
     })
+
+    // @tencent-connect/dsh-qqbot 0.5.6+ 把绑定接口迁移到宿主 /api 共享 RPC 通道（/api/dsh-qqbot/bind），
+    // 旧版 0.5.3–0.5.5 用裸路由 /qqbot/im-qqbot/bind。两套协议自动探测兼容。
+    const QQ_BIND_RPC_ENDPOINT = 'dsh-qqbot/bind'
+    function isRouteMissingError(error) {
+      if (!error) return false
+      if (error.status === 404 || error.status === 405) return true
+      const msg = String(error.message || error)
+      return /\b404\b|not found|HTTP 404/i.test(msg)
+    }
+    async function qqBindRpc(method, payload = {}) {
+      const conn = CLIENT_CONN || service('connection')
+      if (conn && conn.rpc && typeof conn.rpc.call === 'function') {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null
+        const timer = controller ? setTimeout(() => controller.abort(), 10000) : null
+        try {
+          const result = await conn.rpc.call('/api', QQ_BIND_RPC_ENDPOINT, { method, payload }, controller ? controller.signal : undefined)
+          if (result && typeof result === 'object' && 'ok' in result) {
+            if (result.ok) return result.value
+            const err = new Error((result.error && result.error.message) || '请求失败')
+            err.rpcCode = result.error && result.error.code
+            err.isRpcResponse = true
+            throw err
+          }
+        } catch (error) {
+          if (error && (error.isRpcResponse || isRouteMissingError(error))) throw error
+          // connection.rpc.call 签名不兼容或暂不可用时，尝试直接 POST 信封
+        } finally {
+          if (timer) clearTimeout(timer)
+        }
+      }
+      const rpcId = 'cc-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
+      const resp = await post('/api/' + QQ_BIND_RPC_ENDPOINT, {
+        type: 'client-request',
+        rpcId,
+        method: QQ_BIND_RPC_ENDPOINT,
+        payload: { method, payload },
+      })
+      if (resp && resp.type === 'server-response' && resp.result && typeof resp.result === 'object') {
+        if (resp.result.ok) return resp.result.value
+        const err = new Error((resp.result.error && resp.result.error.message) || '请求失败')
+        err.rpcCode = resp.result.error && resp.result.error.code
+        err.isRpcResponse = true
+        throw err
+      }
+      throw new Error('无效的 QQ 网关响应')
+    }
+    async function fetchQqBindState() {
+      try {
+        return await qqBindRpc('bind.state', {})
+      } catch (error) {
+        if (error && error.isRpcResponse) throw error
+      }
+      return await get('/qqbot/im-qqbot/bind')
+    }
+    async function requestQqBindRefresh() {
+      try {
+        return await qqBindRpc('bind.refresh', {})
+      } catch (error) {
+        if (error && error.isRpcResponse) throw error
+      }
+      return await post('/qqbot/im-qqbot/bind/refresh', {})
+    }
+
+    // 合并 /setup/plan（实时探测结果）与 /setup/status（安装进度/日志）：
+    // 没点过「一键安装全部」前，/setup/status 的 steps 全是初始 pending，必须以 /setup/plan 为准，
+    // 否则会出现标题显示「核心依赖全部就绪」而下面 7 项全标「未装」的矛盾。
+    function resolveSetupRows(setupPlan, setupState) {
+      const plan = Array.isArray(setupPlan) ? setupPlan : []
+      const planById = new Map(plan.map((p) => [p.id, p]))
+      const ran = Boolean(setupState && (setupState.running || setupState.startedAt || setupState.finishedAt))
+      if (ran && Array.isArray(setupState.steps) && setupState.steps.length) {
+        return setupState.steps.map((row) => {
+          if (setupState.running) return row
+          const probed = planById.get(row.id)
+          if (!probed) return row
+          if (probed.ok && row.state !== 'ok') {
+            return { ...row, state: 'ok', detail: row.detail || '已就绪' }
+          }
+          if (!probed.ok && row.id !== 'net' && row.state === 'ok') {
+            return { ...row, state: 'pending', detail: '' }
+          }
+          return row
+        })
+      }
+      if (plan.length) {
+        return plan.map((p) => ({
+          id: p.id,
+          label: p.label,
+          required: p.required,
+          optional: p.optional,
+          state: p.ok ? 'ok' : (p.id === 'net' ? 'idle' : 'pending'),
+          detail: p.ok ? '已就绪' : '',
+        }))
+      }
+      return (setupState && Array.isArray(setupState.steps)) ? setupState.steps : []
+    }
+    function setupStepBadgeText(row, pendingLabel) {
+      const state = (row && row.state) || 'pending'
+      if (state === 'ok') return '就绪'
+      if (state === 'running') return '安装中…'
+      if (state === 'failed') return '失败'
+      if (state === 'skipped') return '跳过'
+      if (state === 'idle') return '待测'
+      if (row && row.optional) return '可选'
+      return pendingLabel || '未装'
+    }
 
     const THEME_PRESETS = {
       'cyber-mint': {
@@ -972,9 +1080,7 @@ window.__ModuleLoader__.load({
       ]
       const requiredDone = envOk && channelOk
       const firstMissingRequired = !envOk ? 0 : (!channelOk ? 1 : -1)
-      const setupRows = (setupState && Array.isArray(setupState.steps) && setupState.steps.length)
-        ? setupState.steps
-        : (setupPlan || []).map((p) => ({ id: p.id, label: p.label, required: p.required, optional: p.optional, state: p.ok ? 'ok' : 'pending', detail: p.ok ? '已就绪' : '' }))
+      const setupRows = resolveSetupRows(setupPlan, setupState)
       const activeLogRow = (setupState && Array.isArray(setupState.steps) ? setupState.steps : []).find((x) => x.id === setupLogId)
 
       return h('div', { className: 'dc-onboard-wrap' },
@@ -1011,7 +1117,7 @@ window.__ModuleLoader__.load({
           setupRows.length ? h('div', { className: 'dc-stepgrid' }, setupRows.map((row, idx) => {
             const state = row.state || 'pending'
             const tone = state === 'ok' ? 'ok' : state === 'failed' ? 'warn' : 'neutral'
-            const text = state === 'ok' ? '就绪' : state === 'running' ? '安装中…' : state === 'failed' ? '失败' : state === 'skipped' ? '跳过' : '待安装'
+            const text = setupStepBadgeText(row, '待安装')
             return h('div', {
               key: row.id, className: 'dc-stepcard', 'data-state': state, role: 'button', tabIndex: 0,
               onClick: () => setSetupLogId(setupLogId === row.id ? '' : row.id),
@@ -1441,7 +1547,7 @@ window.__ModuleLoader__.load({
           get(BILI + '/status'),
           get(WORLD + '/console/snapshot'),
           get(CC + '/state'),
-          get('/qqbot/im-qqbot/bind'),
+          fetchQqBindState(),
         ])
         // 更晚发出的那次已经回来过了：这次是旧数据，丢掉，免得切项目后被旧结果盖回去。
         if (!alive.current || seq < appliedSeq.current) return
@@ -1450,13 +1556,15 @@ window.__ModuleLoader__.load({
         if (biliRes.status === 'fulfilled') setBili(biliRes.value)
         if (worldRes.status === 'fulfilled') setWorld(worldRes.value)
         if (memRes.status === 'fulfilled') setMem(memRes.value)
+        const qqLiveByService = Boolean(memRes.status === 'fulfilled' && memRes.value && memRes.value.qqService && memRes.value.qqService.available)
         if (qqRes.status === 'fulfilled') setQqBind(qqRes.value)
+        else if (qqLiveByService) setQqBind((prev) => prev || { phase: 'bound', viaService: true })
         const failed = []
         if (agentRes.status === 'rejected') failed.push('人格 / QQ（dsh-agent-md）')
         if (biliRes.status === 'rejected') failed.push('B站 值班（dsh-bili-scroll）')
         if (worldRes.status === 'rejected') failed.push('记忆（dsh-world）')
         if (memRes.status === 'rejected') failed.push('本插件 /api/companion')
-        if (qqRes.status === 'rejected') failed.push('QQ 网关')
+        if (qqRes.status === 'rejected' && !qqLiveByService) failed.push('QQ 网关')
         setLoadErrors((prev) => (prev.join('|') === failed.join('|') ? prev : failed))
         setLoaded(true)
       }, [])
@@ -2020,11 +2128,11 @@ window.__ModuleLoader__.load({
       }), [runBusy, load, say])
 
       const refreshQqBind = useCallback(async () => {
-        try { const r = await get('/qqbot/im-qqbot/bind'); if (alive.current) setQqBind(r) } catch { /* ignore */ }
+        try { const r = await fetchQqBindState(); if (alive.current) setQqBind(r) } catch { /* ignore */ }
       }, [])
 
       const qqBindRefresh = useCallback(() => runBusy('qq-qr', async () => {
-        try { await post('/qqbot/im-qqbot/bind/refresh', {}); await refreshQqBind() } catch (error) { say('出码失败：' + errText(error), 'err') }
+        try { await requestQqBindRefresh(); await refreshQqBind() } catch (error) { say('出码失败：' + errText(error), 'err') }
       }), [runBusy, refreshQqBind, say])
 
       // QQ 机器人扫码时：在「对话与 QQ」页或独立引导页可见时每 3 秒看一次状态，扫完 / 失败就停。
@@ -2667,7 +2775,12 @@ window.__ModuleLoader__.load({
         if (qqPhase === 'starting') return h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '正在生成绑定码…')
         if (qqPhase === 'saving') return h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '已扫码，正在保存凭据…')
         if (qqPhase === 'failed') return h('div', { className: 'dc-banner', 'data-tone': 'err', style: { marginTop: '10px', marginBottom: 0 } }, '绑定失败：' + String(qqBind.reason || '未知原因') + '；点按钮重新扫码。')
-        if (qqPhase === 'bound') return h('div', { className: 'dc-note', style: { marginTop: '8px' } }, 'QQ 机器人已绑定。')
+        if (qqPhase === 'bound') {
+          const connState = qqBind.connection && qqBind.connection.state
+          const connLabel = connState === 'connected' ? '在线' : connState === 'connecting' ? '连接中' : connState === 'reconnecting' ? '重连中' : connState === 'disconnected' ? '已断开' : ''
+          const extras = [qqBind.appId ? 'AppID ' + qqBind.appId : '', connLabel].filter(Boolean)
+          return h('div', { className: 'dc-note', style: { marginTop: '8px' } }, 'QQ 机器人已绑定' + (extras.length ? '（' + extras.join(' · ') + '）' : '') + '。')
+        }
         return h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '需要绑定机器人时点上方扫码按钮。')
       })()
 
@@ -2819,7 +2932,7 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dc-item-sub' }, p.scope === 'group' ? '群聊' : '私聊')),
                   h(Badge, { tone: p.scope === 'group' ? 'warn' : 'ok' }, p.scope === 'group' ? '群聊' : '私聊')))))
                 : h('div', { className: 'dc-note', style: { marginTop: '10px' } }, '当前没有绑定任何 QQ 聊天。'),
-              mem && mem.qqbotPatch ? h('div', { className: 'dc-note', style: { marginTop: '4px' } }, '网关补丁：' + (mem.qqbotPatch.patched ? '已打（' + (mem.qqbotPatch.version || '0.5.3') + '）' : (mem.qqbotPatch.found ? '未打，到「环境」页点「打 QQ 网关补丁」' : '没装 QQ 网关'))) : null,
+              mem && mem.qqbotPatch ? h('div', { className: 'dc-note', style: { marginTop: '4px' } }, '网关补丁：' + (mem.qqbotPatch.patched ? (mem.qqbotPatch.version ? '已打（' + mem.qqbotPatch.version + '）' : '已打') : (mem.qqbotPatch.found ? '未打，到「环境」页点「打 QQ 网关补丁」' : '没装 QQ 网关'))) : null,
               qqBindPanel),
             h(Card, {
               title: '对话',
@@ -3452,19 +3565,16 @@ window.__ModuleLoader__.load({
               title: '一键安装核心依赖',
               sub: setupState && setupState.running
                 ? '正在安装：' + ((setupState.steps || []).find((x) => x.state === 'running') || {}).label
-                : (setupPlan && setupPlan.filter((x) => x.required).every((x) => x.ok) ? '核心依赖全部就绪' : '按顺序自动测速择优安装；已就绪的会自动跳过'),
+                : (setupPlan && setupPlan.length > 0 && setupPlan.filter((x) => x.required).every((x) => x.ok) ? '核心依赖全部就绪' : '按顺序自动测速择优安装；已就绪的会自动跳过'),
               actions: h('div', { className: 'dc-row' },
                 h(Btn, { icon: 'save', kind: 'primary', disabled: busy['setup-all'] || (setupState && setupState.running), onClick: runAllSetup }, setupState && setupState.running ? '安装中…' : '一键安装全部'),
                 h(Btn, { icon: 'refresh', onClick: loadSetup }, '刷新')),
             },
               h('div', { className: 'dc-stepgrid' },
-                (setupState && Array.isArray(setupState.steps) && setupState.steps.length
-                  ? setupState.steps
-                  : (setupPlan || []).map((p) => ({ id: p.id, label: p.label, required: p.required, optional: p.optional, state: p.ok ? 'ok' : 'pending', detail: p.ok ? '已就绪' : '' }))
-                ).map((row, idx) => {
+                resolveSetupRows(setupPlan, setupState).map((row, idx) => {
                   const state = row.state || 'pending'
                   const tone = state === 'ok' ? 'ok' : state === 'failed' ? 'warn' : 'neutral'
-                  const text = state === 'ok' ? '就绪' : state === 'running' ? '安装中…' : state === 'failed' ? '失败' : state === 'skipped' ? '跳过' : '未装'
+                  const text = setupStepBadgeText(row, '未装')
                   return h('div', {
                     key: row.id, className: 'dc-stepcard', 'data-state': state, role: 'button', tabIndex: 0,
                     'aria-label': row.label + '：' + text,
@@ -3577,11 +3687,20 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       CTX = ctx
+      CLIENT_CONN = null
+      try {
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['connection'], (scoped) => {
+            CLIENT_CONN = (typeof scoped.get === 'function' ? scoped.get('connection') : undefined) || scoped.connection || null
+            if (typeof scoped.effect === 'function') scoped.effect(() => () => { CLIENT_CONN = null }, 'dsh-chat-comprehension: connection')
+          })
+        }
+      } catch { /* 老宿主没有 connection 服务 */ }
       const style = document.createElement('style')
       style.setAttribute('data-plugin-css', 'dsh-chat-comprehension')
       style.textContent = CSS
       document.head.appendChild(style)
-      ctx.effect(() => () => style.remove(), 'dsh-chat-comprehension: styles')
+      ctx.effect(() => () => { CLIENT_CONN = null; style.remove() }, 'dsh-chat-comprehension: styles')
 
       const slots = (typeof ctx.get === 'function' ? ctx.get('slots') : undefined) || ctx.slots
       if (!slots) return

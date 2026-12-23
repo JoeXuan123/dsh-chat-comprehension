@@ -492,6 +492,9 @@ export function apply(ctx) {
         // 会话专属模型优先；普通会话不套用「QQ 默认模型」——
         // 那个默认值只该影响接入 QQ 的对话（用户明确要求：网页里别的对话不要被换掉）。
         const peerKey = peerKeyForSession(sessionId)
+        if (peerKey !== '') {
+          try { syncQqMemoryWithPeers() } catch { /* 不阻断会话创建 */ }
+        }
         const wanted = chatModelForSession(sessionId) || (peerKey !== '' ? globalModel() : null)
         if (wanted === null) return
         const current = typeof agent.model?.current === 'function' ? agent.model.current() : undefined
@@ -504,7 +507,7 @@ export function apply(ctx) {
         console.warn('[agent-md] 应用会话模型失败：' + String((error && error.message) || error))
       }
     }
-    const off = ctx.on('agent/created', handler)
+    const off = ctx.on('agent/created', handler, { global: true })
     return typeof off === 'function' ? off : () => {}
   }, 'dsh-agent-md: chat model per session')
 
