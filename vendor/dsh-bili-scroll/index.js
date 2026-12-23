@@ -36,6 +36,7 @@ import { loginStart, loginPoll, saveCredential, renderQrPng } from './lib/login.
 import { resolveUid } from './lib/uid.mjs'
 import { loadCred as dmCred, listSessions as dmList, fetchMsgs as dmFetch } from './lib/dm.mjs'
 import { ensureUv } from './lib/uvfetch.mjs'
+import { resolveProviderOverlay, renderPatchEntries } from './lib/provider-overlay.mjs'
 
 export const name = 'bili-scroll'
 // attachments / llm 故意**不**列进 inject：它们只在看图时才用 ctx.get 取，
@@ -1525,6 +1526,9 @@ function reportMeta() {
     //    ⇒ overlay 里补一条 agent-default-model，**优先跟随用户当前选的模型**；拿不到就不写（保持原行为）✓
     try {
       const sel = ctx.get('agentDefaultModel')?.currentSelection?.() ?? null
+      const hostSelProvider = String(sel?.provider ?? sel?.providerId ?? '').trim()
+      const hostSelModel = String(sel?.model ?? sel?.modelId ?? '').trim()
+      const hostSelEffort = String(sel?.reasoningEffort ?? '').trim()
       // companion 的「默认模型（全局）」：只作用于 QQ 和 B站 值班，绝不改 DSH 网页对话的默认模型。
       // （0.5.0 起不再通过改 agentDefaultModel 实现，所以在这里直接读那份文件。）
       const companion = (() => {
@@ -1536,27 +1540,60 @@ function reportMeta() {
           return provider !== '' && model !== '' ? { provider, model, reasoningEffort: String(raw.reasoningEffort || '').trim() } : null
         } catch { return null }
       })()
-      // ⭐ 2026-11-07（用户要求）：值班轮可以有自己独立的模型，和 QQ / 网页默认互不干扰。
+      // ⭐ 值班轮模型选择：自动把当前宿主 profile 的 llm-pi-ai / llm-deepseek 提供方路由投影到
+      //    headless-overlay.yml，避免 bili-duty 里因缺少自定义提供方（如 packyapi）报 NO_ADAPTER。
       const cfgProvider = String(cfg.roundProvider || '').trim()
       const cfgModel = String(cfg.roundModel || '').trim()
-      // headless 值班 profile 里只保证有 deepseek-account 这条路由；companion 默认若是别的
-      // （比如 packyapi），headless 里没有 adapter，照搬会直接 NO_ADAPTER。所以只在可用时沿用。
-      const useCompanion = companion !== null && cfgProvider === '' && cfgModel === ''
-        && /^deepseek-account$/.test(String(companion.provider || ''))
-      const selProvider = cfgProvider !== '' ? cfgProvider : (useCompanion ? companion.provider : (sel?.provider ?? sel?.providerId))
-      const selModel = cfgModel !== '' ? cfgModel : (useCompanion ? companion.model : (sel?.model ?? sel?.modelId))
-      const selEffort = useCompanion ? companion.reasoningEffort : String(sel?.reasoningEffort ?? '')
-      if (selProvider && selModel) {
+      let chosenProvider = ''
+      let chosenModel = ''
+      let chosenEffort = ''
+      let providerOv = null
+      if (cfgProvider !== '') {
+        providerOv = resolveProviderOverlay(ctx, cfgProvider)
+        chosenProvider = cfgProvider
+        chosenModel = cfgModel
+          || (companion && companion.provider === cfgProvider ? companion.model : '')
+          || (hostSelProvider === cfgProvider ? hostSelModel : '')
+          || providerOv.defaultModel
+        chosenEffort = companion && companion.provider === cfgProvider
+          ? companion.reasoningEffort
+          : (hostSelProvider === cfgProvider ? hostSelEffort : '')
+        if (!providerOv.supported) {
+          log(`⚠️ 值班模型提供方 ${cfgProvider} 不在内置 llm-pi-ai / deepseek 路由中，${effectiveProfile()} 可能缺少驱动`)
+        }
+      } else {
+        const candidates = []
+        if (companion) candidates.push({ provider: companion.provider, model: companion.model, effort: companion.reasoningEffort, from: 'companion' })
+        if (hostSelProvider && hostSelModel) candidates.push({ provider: hostSelProvider, model: hostSelModel, effort: hostSelEffort, from: 'host' })
+        for (const cand of candidates) {
+          const ov = resolveProviderOverlay(ctx, cand.provider)
+          if (ov.supported) {
+            chosenProvider = cand.provider
+            chosenModel = cfgModel || cand.model
+            chosenEffort = cand.effort
+            providerOv = ov
+            break
+          }
+          log(`⚠️ 模型提供方 ${cand.provider}（来自 ${cand.from}）无法同步到 ${effectiveProfile()}，尝试下一个可用模型`)
+        }
+      }
+      if (providerOv && providerOv.patches.length > 0) {
+        yml.push(...renderPatchEntries(providerOv.patches))
+      }
+      if (chosenProvider && chosenModel) {
         yml.push(
           '- id: agent-default-model',
           '  config:',
-          '    provider: ' + String(selProvider),
-          '    model: ' + String(selModel),
-          ...(selEffort ? ['    reasoningEffort: ' + String(selEffort)] : []),
+          '    provider: ' + JSON.stringify(String(chosenProvider)),
+          '    model: ' + JSON.stringify(String(chosenModel)),
+          ...(chosenEffort ? ['    reasoningEffort: ' + JSON.stringify(String(chosenEffort))] : []),
           '',
         )
+        if (providerOv && providerOv.patches.length > 0) {
+          log(`值班轮模型：${chosenProvider}/${chosenModel}（已同步宿主 ${providerOv.source} 路由配置）`)
+        }
       }
-    } catch { /* 老版本没有这个服务 —— 不写就退回原行为 */ }
+    } catch (e) { log(`同步值班轮模型配置失败（已退回默认）：${e?.message ?? e}`) }
     if (cfg.overlayMcp) {
       yml.push(
         '- insert:',
@@ -1573,7 +1610,7 @@ function reportMeta() {
         '',
       )
     }
-    try { writeFileSync(file, yml.join('\n'), 'utf8'); return file } catch (e) { log(`写 overlay 失败：${e?.message ?? e}`); return null }
+    try { writeFileSync(file, yml.join('\n'), { encoding: 'utf8', mode: 0o600 }); return file } catch (e) { log(`写 overlay 失败：${e?.message ?? e}`); return null }
   }
 
   /**
@@ -1809,7 +1846,7 @@ function reportMeta() {
     child.on('error', (e) => { releaseRunLock(); log(`刷B站起不来：${e?.message ?? e}`) })
     // ⭐ 起不来/被杀掉也要把锁放开，否则之后每一轮都会被判成'上一轮还没结束' ✗
     child.on('close', () => { if (dutyChild === child) dutyChild = null })
-    return { started: true, why, profile: cfg.headlessProfile, cwd, log: logFile }
+    return { started: true, why, profile: effectiveProfile(), cwd, log: logFile }
    } catch (e) {
     log(`刷B站开跑失败（${why}）：${e?.stack ?? e}`)
     return { started: false, why, error: String(e?.message ?? e) }

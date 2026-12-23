@@ -64,6 +64,10 @@
   disabled: true
 - id: subagent
   disabled: true
+- id: agent-team
+  disabled: true
+- id: tool-agent-team
+  disabled: true
 - id: subagent-fork-in-process
   disabled: true
 - id: subagent-spawn-in-process
@@ -83,6 +87,8 @@
 - id: skill-badge
   disabled: true
 - id: tool-skill
+  disabled: true
+- id: upstream-skills
   disabled: true
 
 # ── 自动读 AGENTS.md（会把上级目录的私人设定塞进上下文）──────────────────────
