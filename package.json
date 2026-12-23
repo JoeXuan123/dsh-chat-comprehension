@@ -32,7 +32,8 @@
     "NOTICE.md"
   ],
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.1",
+    "@deepseek-ai/cordis": ">=4.0.1-rc.1 <5.0.0 || ^4.0.1",
+    "@deepseek-ai/schemastery": ">=3.18.1-rc.1 <4.0.0 || ^3.18.1",
     "react": "^18.3.1 || ^19.0.0",
     "@tencent-connect/dsh-qqbot": "*"
   },
@@ -55,15 +56,15 @@
     "url": "https://github.com/JoeXuan123/dsh-chat-comprehension/issues"
   },
   "peerDependenciesMeta": {
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    },
     "@tencent-connect/dsh-qqbot": {
       "optional": true
     }
   },
   "optionalDependencies": {
     "silk-wasm": "^3.7.1"
-  },
-  "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.1"
   },
   "engines": {
     "dsh": "^0.2.2-alpha.5 || ^0.2.3-alpha.1 || ^0.3.0-alpha.0"
