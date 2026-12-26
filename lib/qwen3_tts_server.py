@@ -27,7 +27,7 @@ import traceback
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MAX_BODY = 4 * 1024 * 1024
+MAX_BODY = 32 * 1024 * 1024
 MAX_TEXT = 2000
 
 
@@ -133,6 +133,9 @@ def validate_ref_audio(ref_audio):
     if not ref_audio:
         return ""
     if ref_audio.startswith("data:"):
+        idx = ref_audio.find(",")
+        if idx < 0 or not ref_audio[idx + 1:].strip():
+            raise ValueError("ref_audio data URI 格式无效")
         return ref_audio
     if "://" in ref_audio:
         raise ValueError("ref_audio 不允许直接传网络 URL，请先在语音页上传参考音频")
@@ -173,6 +176,7 @@ def synthesize(body):
     language = str(body.get("language") or "Auto")
     instruct = str(body.get("instructions") or body.get("instruct") or "").strip() or None
     voice = str(body.get("voice") or "").strip()
+    req_task = str(body.get("task_type") or "").strip().lower()
     ref_audio = str(body.get("ref_audio") or "").strip()
     if ref_audio:
         ref_audio = validate_ref_audio(ref_audio)
@@ -186,11 +190,15 @@ def synthesize(body):
             wavs, sr = m.generate_voice_design(text=text, language=language, instruct=instruct)
         elif State.task == "base":
             if not ref_audio:
+                if instruct or req_task == "voicedesign":
+                    raise ValueError("当前加载的是 Base（克隆）模型，不支持「写提示词合成」：请切回 VoiceDesign / CustomVoice 模型并重启本地服务")
                 raise ValueError("Base（克隆）模型需要参考音频：在语音页「角色声音」里上传一段并点「用这个声音」")
             ref_text = str(body.get("ref_text") or "").strip() or None
             prompt = clone_prompt(m, ref_audio, ref_text)
             wavs, sr = m.generate_voice_clone(text=text, language=language, voice_clone_prompt=prompt)
         else:
+            if req_task == "voicedesign" and not instruct:
+                raise ValueError("写提示词合成需要填写声音风格提示词")
             speaker = voice or (State.speakers[0] if State.speakers else "Vivian")
             wavs, sr = m.generate_custom_voice(text=text, language=language, speaker=speaker, instruct=instruct)
     return to_wav_bytes(wavs[0], sr)
@@ -244,8 +252,10 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("content-length") or 0)
         except ValueError:
             length = 0
-        if length <= 0 or length > MAX_BODY:
-            return self._json(400, {"error": "请求体为空或太大"})
+        if length <= 0:
+            return self._json(400, {"error": "请求体为空或缺少有效的 Content-Length"})
+        if length > MAX_BODY:
+            return self._json(413, {"error": "请求体太大（上限 %d MB）" % (MAX_BODY // (1024 * 1024))})
         try:
             body = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(body, dict):
