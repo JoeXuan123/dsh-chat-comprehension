@@ -290,10 +290,11 @@ export function addAudioStrip(sheet, opts) {
     const hi = sorted[Math.floor(sorted.length * 0.97)] ?? -10;
     const lo = Math.min(sorted[Math.floor(sorted.length * 0.1)] ?? -60, hi - 12);
     const range = Math.max(6, hi - lo);
+    const audioStart = Number.isFinite(loudness?.start) ? loudness.start : win.from;
     for (let x = 0; x < width; x++) {
       const t0 = win.from + (x / width) * span;
-      const i0 = Math.max(0, Math.floor((t0 - win.from) / step));
-      const i1 = Math.max(i0 + 1, Math.min(series.length, Math.ceil(((t0 - win.from) + span / width) / step)));
+      const i0 = Math.max(0, Math.floor((t0 - audioStart) / step));
+      const i1 = Math.max(i0 + 1, Math.min(series.length, Math.ceil(((t0 - audioStart) + span / width) / step)));
       let peak = -120;
       for (let i = i0; i < i1; i++) peak = Math.max(peak, series[i]);
       const norm = Math.max(0, Math.min(1, (peak - lo) / range));

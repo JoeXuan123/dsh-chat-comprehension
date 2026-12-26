@@ -58,15 +58,22 @@ export async function correctByOnScreenSubs({
     const crop = `crop=iw:ih*${(y1 - y0).toFixed(4)}:0:ih*${y0.toFixed(4)},scale=1280:-1`;
 
     // ② 均匀抽样若干条台词（不取全部，成本与收益不成正比）
+    // segments 的 from/to 已经是绝对时间戳，只挑落在当前窗口内的条目，绝不再叠加 winStart
+    const eligible = [];
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i];
+      if (seg.to > winStart && seg.from < winStart + winDur) eligible.push(i);
+    }
+    if (eligible.length === 0) return { status: 'skipped', reason: 'no-segments-in-window' };
     const picks = [];
-    const n = Math.min(OCR_MAX_ITEMS, segments.length);
-    const step = segments.length / n;
-    for (let i = 0; i < n; i += 1) picks.push(Math.floor(i * step));
+    const n = Math.min(OCR_MAX_ITEMS, eligible.length);
+    const step = eligible.length / n;
+    for (let i = 0; i < n; i += 1) picks.push(eligible[Math.floor(i * step)]);
 
     const images = [];
     for (const [k, idx] of picks.entries()) {
       const seg = segments[idx];
-      const mid = winStart + (seg.from + seg.to) / 2;
+      const mid = Math.max(winStart, Math.min(winStart + winDur, (seg.from + seg.to) / 2));
       images.push(await grab(mid, `band${k}.jpg`, crop));
     }
     const items = await readBand({ python, images });

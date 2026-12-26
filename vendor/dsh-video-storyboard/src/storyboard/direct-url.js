@@ -70,6 +70,7 @@ function directFromFormat(chosen) {
   const deadline = Number(chosen.url.match(/[?&]deadline=(\d+)/)?.[1]);
   return {
     url: chosen.url,
+    uri: chosen.url,
     height: chosen.height ?? null,
     userAgent: chosen.http_headers?.['User-Agent'] || DEFAULT_UA,
     referer: chosen.http_headers?.Referer || null,
@@ -124,6 +125,7 @@ export async function resolveDirectUrl(input, opts = {}) {
   const chosen = pickVideoFormat(summary.formats, height);
   const direct = directFromFormat(chosen);
   if (!direct) throw new Error('the selected format has no direct URL');
+  await assertFetchableUrlResolved(direct.url);
 
   rememberDirect(normalized, height, direct);
   return direct;

@@ -44,24 +44,42 @@ function v4IsPrivate(ip) {
 }
 
 /** 把 v6 地址展开成 8 个 16 位组；支持 `::` 与带点分尾的映射地址。 */
-function expandV6(raw) {
-  let ip = normalizeHost(raw)
-  const tail = ip.match(/(\d+\.\d+\.\d+\.\d+)$/)
-  let tailGroups = []
+export function expandV6(raw) {
+  let ip = normalizeHost(raw).replace(/%.*$/, '')
+  if (!ip) return null
+  const tail = ip.match(/:(\d+\.\d+\.\d+\.\d+)$/)
   if (tail) {
     const oct = tail[1].split('.').map(Number)
-    tailGroups = [(oct[0] << 8) | oct[1], (oct[2] << 8) | oct[3]]
-    ip = ip.slice(0, -tail[1].length).replace(/:$/, '::')
+    if (oct.length !== 4 || oct.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null
+    const hi = ((oct[0] << 8) | oct[1]).toString(16)
+    const lo = ((oct[2] << 8) | oct[3]).toString(16)
+    ip = `${ip.slice(0, -tail[1].length)}${hi}:${lo}`
   }
-  const [head, rest] = ip.split('::')
-  const left = head ? head.split(':').filter(Boolean).map((g) => parseInt(g, 16)) : []
-  const right = rest === undefined ? [] : rest.split(':').filter(Boolean).map((g) => parseInt(g, 16))
-  const groups = [...left, ...tailGroups, ...right]
-  if (rest !== undefined) {
-    const fill = 8 - groups.length
-    return fill < 0 ? null : [...left, ...Array(fill).fill(0), ...tailGroups, ...right]
+  const parts = ip.split('::')
+  if (parts.length > 2) return null
+  const parsePart = (seg) => {
+    if (seg === '') return []
+    const items = seg.split(':')
+    const nums = []
+    for (const g of items) {
+      if (!/^[0-9a-f]{1,4}$/i.test(g)) return null
+      nums.push(parseInt(g, 16))
+    }
+    return nums
   }
-  return groups.length === 8 ? groups : null
+  if (parts.length === 2) {
+    const left = parsePart(parts[0])
+    const right = parsePart(parts[1])
+    if (!left || !right) return null
+    const fill = 8 - (left.length + right.length)
+    return fill < 1 ? null : [...left, ...Array(fill).fill(0), ...right]
+  }
+  const groups = parsePart(parts[0])
+  return groups && groups.length === 8 ? groups : null
+}
+
+function v4FromPair(hi, lo) {
+  return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`
 }
 
 function v6IsPrivate(raw) {
@@ -70,9 +88,29 @@ function v6IsPrivate(raw) {
   if (g.every((x) => x === 0)) return true
   if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true
   if ((g[0] & 0xffc0) === 0xfe80) return true
+  if ((g[0] & 0xffc0) === 0xfec0) return true
   if ((g[0] & 0xfe00) === 0xfc00) return true
+  if ((g[0] & 0xff00) === 0xff00) return true
+  if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true
+  // IPv4-mapped (::ffff:0:0/96) & IPv4-compatible (::/96)
   if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0)) {
-    return v4IsPrivate(`${g[6] >> 8}.${g[6] & 0xff}.${g[7] >> 8}.${g[7] & 0xff}`)
+    return v4IsPrivate(v4FromPair(g[6], g[7]))
+  }
+  // IPv4-translated (::ffff:0:0:0/96, RFC 2765)
+  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0) {
+    return v4IsPrivate(v4FromPair(g[6], g[7]))
+  }
+  // NAT64 well-known (64:ff9b::/96) & local-use (64:ff9b:1::/48)
+  if (g[0] === 0x0064 && g[1] === 0xff9b) {
+    if (g[2] === 1) return true
+    if (g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+      return v4IsPrivate(v4FromPair(g[6], g[7]))
+    }
+  }
+  // 6to4 (2002::/16) embedding IPv4 in g[1..2]
+  if (g[0] === 0x2002) {
+    return v4IsPrivate(v4FromPair(g[1], g[2]))
   }
   return false
 }
@@ -118,7 +156,9 @@ export function assertFetchableUrl(raw) {
 export async function assertFetchableUrlResolved(raw, { lookup } = {}) {
   const value = assertFetchableUrl(raw)
   const host = normalizeHost(new URL(value).hostname)
-  if (isPrivateAddress(host)) return value
+  if (isPrivateAddress(host)) {
+    throw new Error(`refusing to fetch a private/loopback host: ${host}`)
+  }
   const resolve = lookup ?? (await import('node:dns')).promises.lookup
   let addrs
   try {
@@ -127,8 +167,9 @@ export async function assertFetchableUrlResolved(raw, { lookup } = {}) {
     return value
   }
   for (const entry of Array.isArray(addrs) ? addrs : [addrs]) {
-    if (entry?.address && isPrivateAddress(entry.address)) {
-      throw new Error(`refusing to fetch ${host}: it resolves to a private host (${entry.address})`)
+    const addr = typeof entry === 'string' ? entry : entry?.address
+    if (addr && isPrivateAddress(addr)) {
+      throw new Error(`refusing to fetch ${host}: it resolves to a private host (${addr})`)
     }
   }
   return value

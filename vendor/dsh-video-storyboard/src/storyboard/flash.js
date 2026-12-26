@@ -78,12 +78,12 @@ function structCorr(a, b) {
 /**
  * 单个切点处的证据。
  *
- * @param {{prints:Uint8Array[], means:number[], t:number, fps:number, deltaSec?:number}} opts
- *   t：切点时刻（秒）；prints/means 的下标是帧号
+ * @param {{prints:Uint8Array[], means:number[], t:number, fps:number, start?:number, deltaSec?:number}} opts
+ *   t：切点时刻（绝对秒）；start：窗口起点（秒）；prints/means 的下标是相对窗口起点的帧号
  */
-export function flashEvidence({ prints, means, t, fps, deltaSec = DELTA_SEC, scores }) {
+export function flashEvidence({ prints, means, t, fps, start = 0, deltaSec = DELTA_SEC, scores }) {
   const delta = Math.max(1, Math.round(deltaSec * fps));
-  const center = Math.round(t * fps);
+  const center = Math.round((t - start) * fps);
   const lo = Math.max(0, center - delta);
   const hi = Math.min(prints.length - 1, center + delta);
   if (hi <= lo) return null;
@@ -149,7 +149,7 @@ export function flashEvidence({ prints, means, t, fps, deltaSec = DELTA_SEC, sco
  * @param {{prints?:Uint8Array[], means?:number[], fps?:number, scores?:number[]}} data
  * @returns {Array<object>} 新数组，元素是 {...cut, type, evidence}
  */
-export function tagCuts(cuts, { prints, means, fps = 25, scores } = {}) {
+export function tagCuts(cuts, { prints, means, fps = 25, start = 0, scores } = {}) {
   if (!Array.isArray(cuts)) return [];
   if (!Array.isArray(prints) || !Array.isArray(means) || prints.length === 0) {
     // 没有逐帧数据（例如复用缓存）：保持原样，只补一个中性标签
@@ -158,7 +158,7 @@ export function tagCuts(cuts, { prints, means, fps = 25, scores } = {}) {
 
   const rows = cuts.map((c) => ({
     ...c,
-    evidence: flashEvidence({ prints, means, t: c.t, fps, scores }),
+    evidence: flashEvidence({ prints, means, t: c.t, fps, start, scores }),
     type: null,
   }));
 

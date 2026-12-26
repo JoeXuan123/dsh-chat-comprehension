@@ -125,6 +125,22 @@ async function fetchOnce({ url, cookies, timeoutMs, langs }) {
 }
 
 /**
+ * 从 Netscape cookies.txt 解析 B 站登录所需的 cookie 键值对。
+ * 浏览器导出的 HttpOnly 行（包括 SESSDATA）以 `#HttpOnly_` 开头，不能当普通注释跳过。
+ */
+export function parseBiliCookies(jar) {
+  const keep = new Set(['SESSDATA', 'bili_jct', 'DedeUserID', 'buvid3']);
+  const pairs = [];
+  for (const rawLine of String(jar ?? '').split(/\r?\n/)) {
+    const line = rawLine.replace(/^#HttpOnly_/i, '');
+    if (!line || line.startsWith('#')) continue;
+    const f = line.split('\t');
+    if (f.length >= 7 && keep.has(f[5])) pairs.push(`${f[5]}=${f[6]}`);
+  }
+  return pairs;
+}
+
+/**
  * 验证 B 站 cookie 到底有没有登录。
  *
  * 为什么需要：`needs-login` 有两种可能——「cookie 没配」和「cookie 配了但过期了」。
@@ -141,13 +157,7 @@ export async function checkBiliLogin({ cookies = null, timeoutMs = 15_000 } = {}
   } catch {
     return { ok: false, reason: 'cookies-unreadable', path: jarPath };
   }
-  const keep = new Set(['SESSDATA', 'bili_jct', 'DedeUserID', 'buvid3']);
-  const pairs = [];
-  for (const line of jar.split(/\r?\n/)) {
-    if (!line || line.startsWith('#')) continue;
-    const f = line.split('\t');
-    if (f.length >= 7 && keep.has(f[5])) pairs.push(`${f[5]}=${f[6]}`);
-  }
+  const pairs = parseBiliCookies(jar);
   if (!pairs.some((p) => p.startsWith('SESSDATA='))) {
     return { ok: false, reason: 'no-sessdata', path: jarPath };
   }

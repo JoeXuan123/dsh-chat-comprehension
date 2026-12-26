@@ -14,7 +14,7 @@
  */
 
 import {
-  access, mkdir, readdir, rename, rm, stat, writeFile,
+  access, mkdir, readdir, readFile, rename, rm, stat, writeFile,
 } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 
@@ -121,8 +121,15 @@ export async function fetchMedia(input, opts = {}) {
 
   // 顺手把 zoom 要用的高清直链挑出来并记住 —— formats 已经在手里了，这一步零成本。
   // 否则 zoom 会再跑一次 `-J`（2.4 s），而它每次都紧跟在这个调用后面。
-  const zoomDirect = directFromSummary(summary, zoomHeight);
-  if (zoomDirect) rememberDirect(normalized, zoomHeight, zoomDirect);
+  let zoomDirect = directFromSummary(summary, zoomHeight);
+  if (zoomDirect) {
+    try {
+      await assertFetchableUrlResolved(zoomDirect.url);
+      rememberDirect(normalized, zoomHeight, zoomDirect);
+    } catch {
+      zoomDirect = null;
+    }
+  }
 
   // ---- 空间检查（下载前，按估算大小拒绝，不静默降质）
   const wantHeight = summary.heights.length > 0

@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { findPython } from './python.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+export const OCR_BRIDGE = join(HERE, '..', 'ocr_bridge.py');
 
 /** 单次最多校正多少条 —— 每条要解一次 ffmpeg、跑一次 OCR，太多就不划算了 */
 export const OCR_MAX_ITEMS = 16;
@@ -33,7 +34,7 @@ export async function ocrPython({ config = {}, env = process.env } = {}) {
 }
 
 function runBridge({ python, mode, images, timeoutMs = 120_000 }) {
-  const bridge = join(HERE, 'ocr_bridge.py');
+  const bridge = OCR_BRIDGE;
   return new Promise((resolve) => {
     execFile(python, [bridge, mode, ...images], {
       timeout: timeoutMs,

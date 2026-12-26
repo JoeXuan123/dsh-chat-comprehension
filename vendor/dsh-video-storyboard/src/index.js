@@ -67,16 +67,35 @@ export async function apply(ctx) {
 }
 
 async function registerAll(ctx) {
-  const defineTool = await loadDefineTool();
-
-  const tools = storyboardTools(defineTool, ctx);
-
-  // **disposers 必须在最前面声明**：它曾经声明在别的钩子之后，于是 `disposers.push(off)`
-  // 撞上 const 的暂时性死区，抛 ReferenceError，又被下面的 catch 静默吞掉 ——
-  // 工具注册成功了，解绑函数却从来没登记过（插件卸载时不会解绑，而且没人知道出过错）。
+  let disposed = false;
   const disposers = [];
-  disposers.push(...tools.map((tool) => ctx.tools.register(tool)));
-  return () => {
-    for (const dispose of disposers.reverse()) dispose?.();
+  const disposeAll = () => {
+    if (disposed) return;
+    disposed = true;
+    for (const dispose of disposers.splice(0).reverse()) {
+      try { dispose?.(); } catch { /* ignore */ }
+    }
   };
+
+  // Cordis 通过 ctx.effect 管理热重载/禁用清理；单独返回 disposer 会被宿主忽略。
+  // 在第一个 await 之前登记，避免异步加载期间插件已被卸载。
+  if (typeof ctx?.effect === 'function') {
+    ctx.effect(() => disposeAll, 'dsh-video-storyboard.tools');
+  }
+
+  try {
+    const defineTool = await loadDefineTool();
+    if (disposed) return disposeAll;
+
+    const tools = storyboardTools(defineTool, ctx);
+    for (const tool of tools) {
+      if (disposed) break;
+      disposers.push(ctx.tools.register(tool));
+    }
+    if (disposed) disposeAll();
+    return disposeAll;
+  } catch (e) {
+    disposeAll();
+    throw e;
+  }
 }

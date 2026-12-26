@@ -13,16 +13,20 @@ export async function execute(ctx, args) {
   if (!args?.input) throw new Error('input is required');
   if (!args?.query) throw new Error('query is required');
   const max = Math.min(20, Math.max(1, Number(args.max) || 5));
-  const resolved = await resolveInput(args.input, {
+  const fetchOptions = {
     cookies: args.cookies, allowAnonymous: args.allowAnonymous === true,
-  });
+  };
+  const resolved = await resolveInput(args.input, fetchOptions);
   let segments = recallSegments(resolved.path);
   if (!segments) {
-    await runStoryboard({
-      input: resolved.path, from: args.from, to: args.to, cells: 1,
+    // 必须把原始 args.input（而不是落盘后的本地路径 resolved.path）与 fetchOptions 传给管线，
+    // 否则 sourceInfo.url 丢失，会直接跳过 B 站 CC 字幕并退回 ASR。
+    const res = await runStoryboard({
+      input: args.input, from: args.from, to: args.to, cells: 1,
       transcriptFile: args.transcriptFile, textOnly: true, encode: false,
+      fetchOptions,
     });
-    segments = recallSegments(resolved.path);
+    segments = recallSegments(res?.info?.path ?? resolved.path) ?? recallSegments(resolved.path);
   }
   if (!segments || segments.length === 0) {
     return {

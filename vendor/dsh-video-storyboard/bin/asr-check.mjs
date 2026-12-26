@@ -9,7 +9,7 @@
 import { args as parse } from './_args.mjs';
 import { probeVideo } from '../src/storyboard/probe.js';
 import {
-  ASR_DEFAULTS, describeAsrTarget, extractSubtitleTrack, filterSuspectSegments, transcribeLong,
+  describeAsrTarget, extractSubtitleTrack, filterSuspectSegments, resolveAsrConfig, transcribeLong,
 } from '../src/storyboard/asr.js';
 import { analyzeAudio } from '../src/storyboard/audio.js';
 
@@ -43,9 +43,10 @@ if (info.hasSubtitle) {
 }
 
 // 2) ASR 配置：走和工具同一套解析（env > asr.json > 默认），别再各读各的
-const keyEnv = ASR_DEFAULTS.keyEnv;
-const apiKey = ASR_DEFAULTS.fileKey || process.env[keyEnv];
-console.log(`[asr] ${describeAsrTarget()}`);
+const asrCfg = resolveAsrConfig();
+const keyEnv = asrCfg.keyEnv;
+const apiKey = asrCfg.fileKey || process.env[keyEnv];
+console.log(`[asr] ${describeAsrTarget(asrCfg)}`);
 if (!apiKey) {
   console.log(`\n没有检测到 ${keyEnv}。设置后重跑：`);
   console.log('  Windows PowerShell:  $env:' + keyEnv + ' = "sk-..."');

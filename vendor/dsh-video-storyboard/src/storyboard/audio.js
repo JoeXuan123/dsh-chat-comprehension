@@ -56,6 +56,7 @@ export async function measureLoudness({ input, ffmpegPath = DEFAULT_FFMPEG, star
   return {
     series,
     step: 0.1,
+    start,
     mean: +mean.toFixed(1),
     peak: +peak.toFixed(1),
     dynamic: +(peak - (audible.length ? Math.min(...audible) : LUFS_FLOOR)).toFixed(1),
@@ -84,7 +85,9 @@ export async function detectSilence({
   const out = [];
   for (let i = 0; i < starts.length; i++) {
     const from = starts[i] + start;
-    const to = (ends[i] ?? (end !== undefined ? end - start : from + minDur)) + start;
+    const to = ends[i] !== undefined
+      ? ends[i] + start
+      : (end !== undefined ? end : from + minDur);
     if (to > from) out.push({ from: +from.toFixed(2), to: +to.toFixed(2) });
   }
   return out;
@@ -108,9 +111,9 @@ export async function analyzeAudio({ input, ffmpegPath, start = 0, end } = {}) {
   ]);
   if (!loudness || loudness.samples === 0) {
     // 拿不到响度但有静音信息时，仍然把静音交出去（ASR 切片要用）
-    return silences.length > 0 ? { series: [], step: 0.1, mean: NaN, peak: NaN, dynamic: NaN, samples: 0, silences, source: 'silencedetect' } : null;
+    return silences.length > 0 ? { series: [], step: 0.1, start, mean: NaN, peak: NaN, dynamic: NaN, samples: 0, silences, source: 'silencedetect' } : null;
   }
-  return { ...loudness, silences, source: 'ebur128' };
+  return { ...loudness, start, silences, source: 'ebur128' };
 }
 
 /**
@@ -128,10 +131,11 @@ export async function analyzeAudio({ input, ffmpegPath, start = 0, end } = {}) {
  * @returns {Array<{t:number, kind:'rise'|'drop', delta:number}>}
  */
 export function detectOnsets(loudness, {
-  riseDb = 8, dropDb = 15, windowSec = 0.5, minGap = 1.5, maxDelta = 30,
+  riseDb = 8, dropDb = 15, windowSec = 0.5, minGap = 1.5, maxDelta = 30, start,
 } = {}) {
   const series = loudness?.series ?? [];
   const step = loudness?.step ?? 0.1;
+  const offset = Number.isFinite(start) ? start : (Number.isFinite(loudness?.start) ? loudness.start : 0);
   if (series.length === 0) return [];
   const win = Math.max(1, Math.round(windowSec / step));
   const out = [];
@@ -151,8 +155,8 @@ export function detectOnsets(loudness, {
     // 数字静音（-120 LUFS）里起声会算出 100dB 以上的假落差，截断到 maxDelta，
     // 免得它把"真正的大事"挤出排行榜。
     const delta = Math.max(-maxDelta, Math.min(maxDelta, raw));
-    if (delta > riseDb) push(+(i * step).toFixed(2), 'rise', +delta.toFixed(1));
-    else if (delta < -dropDb) push(+(i * step).toFixed(2), 'drop', +delta.toFixed(1));
+    if (delta > riseDb) push(+(offset + i * step).toFixed(2), 'rise', +delta.toFixed(1));
+    else if (delta < -dropDb) push(+(offset + i * step).toFixed(2), 'drop', +delta.toFixed(1));
   }
   return out;
 }

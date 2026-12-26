@@ -9,7 +9,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { fileExists } from './media-store.js';
 import { delimiter, join } from 'node:path';
@@ -108,7 +108,7 @@ export async function discoverYtdlp({ env = process.env, run = runProcess } = {}
  * 跑一个子进程。**argv 数组，永不经过 shell** —— 链接里带 `&&` 也不会被执行。
  * @returns {Promise<{stdout:string, stderr:string, code:number}>}
  */
-export function runProcess({ bin, prefix = [] }, args, { timeoutMs = 120_000, signal } = {}) {
+export function runProcess({ bin, prefix = [] }, args, { timeoutMs = 120_000, signal, onOutput } = {}) {
   return new Promise((resolve, reject) => {
     let child;
     try {
@@ -127,8 +127,14 @@ export function runProcess({ bin, prefix = [] }, args, { timeoutMs = 120_000, si
       reject(new Error(`yt-dlp timed out after ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
 
-    child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString();
+      if (onOutput) { try { onOutput(chunk); } catch { /* ignore */ } }
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+      if (onOutput) { try { onOutput(chunk); } catch { /* ignore */ } }
+    });
     child.on('error', (error) => {
       if (settled) return;
       settled = true;

@@ -134,6 +134,11 @@ export async function pruneCache({ dir = cacheDir(), maxBytes = MAX_CACHE_BYTES 
  * 清单却写 "ASR ran and found no speech"（真实的假消息）。这类"什么都没做"的结果也不写缓存。
  */
 export async function withCache(key, producer, opts = {}) {
+  if (opts?.enabled === false) {
+    const value = await producer();
+    if (value === null || value === undefined) return value;
+    return { ...value, cached: false };
+  }
   const hit = await readCache(key, opts);
   if (hit?.value) return { ...hit.value, cached: true };
   const value = await producer();

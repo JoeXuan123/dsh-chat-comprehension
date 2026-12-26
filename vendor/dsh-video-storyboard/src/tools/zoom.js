@@ -41,8 +41,12 @@ export async function execute(ctx, args) {
   if (isHttpUrl(args.input)) {
     try {
       const resolved = await resolveInput(args.input, fetchOptions);
-      frameSource = resolved.frameSource
+      const rawSource = resolved.frameSource
         ?? await resolveDirectUrl(args.input, { ...fetchOptions, height: fetchOptions.zoomHeight });
+      if (rawSource) {
+        const uri = rawSource.uri ?? rawSource.url ?? null;
+        frameSource = uri ? { ...rawSource, uri, url: uri } : null;
+      }
     } catch {
       /* 直链拿不到就退回本地低清：糊一点，但整次调用不该失败 */
     }

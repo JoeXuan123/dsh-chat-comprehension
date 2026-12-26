@@ -28,7 +28,7 @@ import {
 import { remember } from './memory.js';
 import { analyzeAudio, describeAudio, detectOnsets } from './audio.js';
 import {
-  ASR_DEFAULTS, alignCells, applyTermMap, canTranscribe, describeAsrTarget, explainFetchError,
+  alignCells, applyTermMap, canTranscribe, describeAsrTarget, explainFetchError,
   extractSubtitleTrack, filterSuspectSegments, resolveAsrConfig, speechCurve, transcribeLong,
 } from './asr.js';
 import { fetchRemoteSubtitles } from './subtitles.js';
@@ -123,8 +123,9 @@ export async function runStoryboard(opts) {
   const input = resolved.path;
   const sourceInfo = resolved.source;
   // zoom 用高清直链取帧；失败要能回落到本地低清，所以这里只记"首选源"，不替换 input
-  const remoteFrame = frameSource?.uri
-    ? { uri: frameSource.uri, http: { userAgent: frameSource.userAgent, referer: frameSource.referer } }
+  const remoteUri = frameSource?.uri || frameSource?.url || null;
+  const remoteFrame = remoteUri
+    ? { uri: remoteUri, http: { userAgent: frameSource.userAgent, referer: frameSource.referer } }
     : null;
 
   const info = { ...(await probeVideo(input, { ffprobePath })), path: input };
@@ -160,7 +161,7 @@ export async function runStoryboard(opts) {
   // 声音事件：突然变响/突然安静。画面没动但事情发生的时刻，只能靠它抓到。
   // 口播片里"每句话的停顿"都会触发，所以**只用最突出的若干个**参与格位加权
   // （全部 90 多个事件铺上去等于把密度曲线压平），清单里也按强度排序展示。
-  const allEvents = audio ? detectOnsets(audio) : [];
+  const allEvents = audio ? detectOnsets(audio, { start: winStart }) : [];
   mark('audio');
 
   // 转写在**扫描的同时**跑：它只依赖音频静音位置，不依赖切点。
@@ -223,14 +224,14 @@ export async function runStoryboard(opts) {
         transcriptInfo = { segments: [], source: 'no-key' };
       } else {
         try {
+          // 本地 ASR 可能要临时拉起（用完就停）—— 只在 asr.json 配了 manage.start 时才托管
+          const asrCfg = resolveAsrConfig();
           // 切片调用：单次请求过长会让时间码整体压早（实测 299s 压早 13s）。
           // 结果按 (文件, 窗口, 后端, 切片长度) 缓存 —— 否则 textOnly 分页每翻一页都要重跑 ASR。
           const asrCacheKey = await cacheKey({
             input, start: winStart, end: winStart + winDur,
-            threshold: `asr|${ASR_DEFAULTS.baseUrl}|${ASR_DEFAULTS.model}|${asrMaxChunk}|${transcript}|${hotwords ?? ''}`,
+            threshold: `asr|${asrCfg.baseUrl}|${asrCfg.model}|${asrMaxChunk}|${transcript}|${hotwords ?? ''}`,
           });
-          // 本地 ASR 可能要临时拉起（用完就停）—— 只在 asr.json 配了 manage.start 时才托管
-          const asrCfg = resolveAsrConfig();
           // `spawnImpl` 不要在这里传：这个文件从来没导入过 spawn，
           // 传 `spawnImpl: spawn` 等于每跑一次就 ReferenceError 一次，被下面的 catch 吞成
           // "asr-failed · spawn is not defined" —— 转写于是永远是空的。默认值在 asr-lifecycle 里。
@@ -364,6 +365,7 @@ export async function runStoryboard(opts) {
       prints: scanPrints,
       means: scanMeans,
       fps: info.fps,
+      start: winStart,
       scores: scan.stats?.map((s) => s.score),
     });
   }
@@ -391,9 +393,10 @@ export async function runStoryboard(opts) {
     }
     delete ocrReport.segments;
   }
-  const relSegments = (transcriptInfo?.segments ?? [])
-    .map((seg) => ({ ...seg, from: seg.from - winStart, to: seg.to - winStart }))
-    .filter((seg) => seg.to > 0 && seg.from < winDur);
+  const inWinSegments = (transcriptInfo?.segments ?? [])
+    .filter((seg) => seg.to > winStart && seg.from < winStart + winDur);
+  const relSegments = inWinSegments
+    .map((seg) => ({ ...seg, from: seg.from - winStart, to: seg.to - winStart }));
   // 窗口口径：transcriptFile 可能给的是整片，不能拿整片 chars 去除以 winDur。
   const transcriptChars = relSegments.reduce((n, seg) => n + String(seg.text ?? '').length, 0);
   // 外部文本只做标记，不改变执行：注入扫描是证据，不是策略。
@@ -402,7 +405,7 @@ export async function runStoryboard(opts) {
   const suspectInjection = findInjection(
     [
       ...(sourceInfo?.title ? [{ text: sourceInfo.title }] : []),
-      ...relSegments,
+      ...inWinSegments,
     ],
     { source: externalSource },
   );
@@ -554,7 +557,7 @@ export async function runStoryboard(opts) {
       cells = Math.ceil(cellRanges.length / sheets);
     }
   } else {
-    const segs = segmentsFromCuts(winDur, relCuts, 0.4, winStart);
+    const segs = segmentsFromCuts(winDur, cuts.map((c) => c.t), 0.4, winStart);
     cellRanges = fitSegments(segs, cells * sheets, { minGap })
       .map(([a, b]) => ({ from: a, to: b, density: 1 }));
   }
@@ -821,13 +824,12 @@ export async function runStoryboard(opts) {
     totalDuration,
   };
 
-  // 记下"这一格 = 这段绝对时间"，供 video_zoom({ cellId }) 直接寻址（清单里的 t_start 是窗口相对值）。
-  // 不 await：写失败不该影响出图，寻址会退回 from/to。
+  // 记下"这一格 = 这段绝对时间"，供 video_zoom({ cellId }) 直接寻址（c.t_start/t_end 已是绝对秒）。
   if (!textOnly) {
     const cellTimes = [];
     for (const sheet of out) {
       for (const c of sheet.cells) {
-        cellTimes.push({ i: c.i, from: c.t_start + winStart, to: c.t_end + winStart });
+        cellTimes.push({ i: c.i, from: c.t_start, to: c.t_end });
       }
     }
     // 必须 await：紧接着的 video_zoom({cellId}) 可能立刻来查；saveCells 自己吞写失败，

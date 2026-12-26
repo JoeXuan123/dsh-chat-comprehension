@@ -249,6 +249,8 @@ export function planCellRanges({
     return bestD <= Math.min(limit, snap) ? best : t;
   };
 
+  // 短视频（duration < cells * minLen）若直接按 minLen 上下夹逼，上界会退到 ≤0，整段塌缩成 1 格
+  const effMinLen = minLen > 0 ? Math.min(minLen, duration / (cells * 2)) : 0;
   const bounds = [0];
   for (let j = 1; j < cells; j++) {
     const target = (total * j) / cells;
@@ -260,8 +262,8 @@ export function planCellRanges({
     }
     let t = Math.min(duration, Math.max(0, lo * bin));
     t = snapTo(t, idealLen * snapRatio);
-    t = Math.max(t, bounds.at(-1) + minLen);
-    t = Math.min(t, duration - minLen * (cells - bounds.length));
+    t = Math.max(t, bounds.at(-1) + effMinLen);
+    t = Math.min(t, duration - effMinLen * (cells - bounds.length));
     if (t > bounds.at(-1)) bounds.push(t);
   }
   bounds.push(duration);
@@ -372,6 +374,8 @@ export function planByRodt({
   const targets = [];
   for (let j = 1; j < cells; j++) targets.push((marks.length * j) / cells);
 
+  // 短视频（duration < cells * snapTo）若按原始 snapTo 上下夹逼，上界会 ≤0，整段塌缩成 1 格
+  const minStep = Math.min(snapTo > 0 ? snapTo : 0.01, duration / (cells * 2));
   const bounds = [0];
   for (const tgt of targets) {
     // 3) 离散化：边界直接落在**切点**上。
@@ -379,8 +383,8 @@ export function planByRodt({
     //    导致一段里跨进半个镜头 —— 那正是"每格装多少镜头"失准的原因。
     const idx = Math.min(marks.length - 1, Math.max(0, Math.round(tgt)));
     let t = marks[idx] ?? duration;
-    t = Math.max(t, bounds.at(-1) + (snapTo > 0 ? snapTo : 0.01));
-    t = Math.min(t, duration - snapTo * (cells - bounds.length));
+    t = Math.max(t, bounds.at(-1) + minStep);
+    t = Math.min(t, duration - minStep * (cells - bounds.length));
     if (t > bounds.at(-1)) bounds.push(t);
   }
   bounds.push(duration);

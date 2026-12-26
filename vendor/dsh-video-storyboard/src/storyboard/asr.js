@@ -88,7 +88,7 @@ export function needsCloudKey(baseUrl, key) {
 }
 
 /** 这次调用实际会用的 key：undefined = 走 env / asr.json；显式值（含 null / ''）= 调用方说了算。 */
-export function effectiveAsrKey(cfg = ASR_DEFAULTS, apiKey) {
+export function effectiveAsrKey(cfg = resolveAsrConfig(), apiKey) {
   return apiKey === undefined
     ? cleanEnvValue(process.env[cfg.keyEnv]) || cfg.fileKey
     : apiKey;
@@ -101,7 +101,7 @@ export function effectiveAsrKey(cfg = ASR_DEFAULTS, apiKey) {
  * **不需要 key**，只看 key 就会把"本机 ASR 正在跑"误判成"没配 → 不会转写"。所以必须和
  * `transcribe()` 的门用同一句话，否则清单与实际行为会朝反方向偏差。
  */
-export function canTranscribe(cfg = ASR_DEFAULTS, apiKey) {
+export function canTranscribe(cfg = resolveAsrConfig(), apiKey) {
   return !needsCloudKey(cfg.baseUrl, effectiveAsrKey(cfg, apiKey));
 }
 
@@ -123,17 +123,35 @@ export function resolveAsrConfig(env = process.env) {
     terms: file.terms && typeof file.terms === 'object' ? file.terms : undefined,
     // 热词：空格分隔的一串词，交给 seaco_paraformer 解码时偏置
     hotwords: typeof file.hotwords === 'string' && file.hotwords.trim() ? file.hotwords.trim() : '',
-    terms: file.terms && typeof file.terms === 'object' ? file.terms : undefined,
     // 生命周期托管：{ start, stop?, idleMs?, waitMs? } —— 见 asr-lifecycle.js
     manage: file.manage && typeof file.manage === 'object' ? file.manage : undefined,
     ...(file.path ? { configPath: file.path } : {}),
   };
 }
 
-export const ASR_DEFAULTS = resolveAsrConfig();
+/**
+ * 兼容导出：动态代理到当前 `resolveAsrConfig()`，避免模块加载时冻结的静态快照
+ * 在运行时改了环境变量或 `$DSH_HOME/asr.json` 后持续陈旧。
+ */
+export const ASR_DEFAULTS = new Proxy({}, {
+  get(_target, prop) {
+    return resolveAsrConfig()[prop];
+  },
+  has(_target, prop) {
+    return prop in resolveAsrConfig();
+  },
+  ownKeys() {
+    return Reflect.ownKeys(resolveAsrConfig());
+  },
+  getOwnPropertyDescriptor(_target, prop) {
+    const cfg = resolveAsrConfig();
+    if (!(prop in cfg)) return undefined;
+    return { configurable: true, enumerable: true, value: cfg[prop], writable: false };
+  },
+});
 
 /** 一句话说明"我们在往哪儿发请求"，用于把错误信息变得可定位（永远不含 key） */
-export function describeAsrTarget(cfg = ASR_DEFAULTS) {
+export function describeAsrTarget(cfg = resolveAsrConfig()) {
   const where = cfg.source === 'file' && cfg.configPath ? `${cfg.source} (${cfg.configPath})` : cfg.source;
   return `${cfg.baseUrl} · model ${cfg.model} · config ${where}`;
 }
@@ -186,18 +204,20 @@ export async function extractSubtitleTrack({ input, ffmpegPath = DEFAULT_FFMPEG,
  */
 export async function transcribe({
   input, ffmpegPath = DEFAULT_FFMPEG, start = 0, end,
-  baseUrl = ASR_DEFAULTS.baseUrl, model = ASR_DEFAULTS.model,
-  hotwords = resolveAsrConfig().hotwords,
-  apiKey,
-  language = ASR_DEFAULTS.language,
+  baseUrl, model, hotwords, apiKey, language,
   timeoutMs = 180_000,
 } = {}) {
+  const cfg = resolveAsrConfig();
+  const effBaseUrl = baseUrl !== undefined ? baseUrl : cfg.baseUrl;
+  const effModel = model !== undefined ? model : cfg.model;
+  const effHotwords = hotwords !== undefined ? hotwords : cfg.hotwords;
+  const effLanguage = language !== undefined ? language : cfg.language;
   // undefined = 走 env/文件；显式传 null 或 '' = 明确不要 key（测试与"关掉 ASR"都用这个）
-  const key = effectiveAsrKey(ASR_DEFAULTS, apiKey);
+  const key = effectiveAsrKey(cfg, apiKey);
   // **本机服务不该强制要 key**：自己跑的 FunASR / whisper.cpp / faster-whisper 服务
   // 通常不校验 Authorization，逼用户填一个假 key 只会让"能不能用"取决于文档写没写清。
   // 云端才必须 key（没有它必然 401）。
-  if (needsCloudKey(baseUrl, key)) return null;    // 云端没配 key：跳过，不报错
+  if (needsCloudKey(effBaseUrl, key)) return null;    // 云端没配 key：跳过，不报错
 
   // 抽成 16k 单声道 wav（16k 是 ASR 的通用采样率，体积也可控）
   const args = [ffmpegPath, '-hide_banner', '-v', 'error', '-nostdin'];
@@ -211,13 +231,13 @@ export async function transcribe({
 
   const form = new FormData();
   form.append('file', new Blob([stdout], { type: 'audio/wav' }), 'audio.wav');
-  form.append('model', model);
+  form.append('model', effModel);
   form.append('response_format', 'verbose_json');
   // 热词：专治同音字（实测"像差"会被识别成"相差"）。服务端不认识这个字段时会忽略，不会报错。
-  if (hotwords) form.append('hotword', hotwords);
-  if (language) form.append('language', language);
+  if (effHotwords) form.append('hotword', effHotwords);
+  if (effLanguage) form.append('language', effLanguage);
 
-  const res = await fetch(`${baseUrl.replace(/\/$/, '')}/audio/transcriptions`, {
+  const res = await fetch(`${effBaseUrl.replace(/\/$/, '')}/audio/transcriptions`, {
     method: 'POST',
     headers: key ? { Authorization: `Bearer ${key}` } : {},
     body: form,
@@ -228,7 +248,7 @@ export async function transcribe({
     throw new Error(`ASR ${res.status}: ${body.slice(0, 200)}`);
   }
   const json = await res.json();
-  const actualModel = typeof json.model === 'string' && json.model ? json.model : model;
+  const actualModel = typeof json.model === 'string' && json.model ? json.model : effModel;
   const raw = Array.isArray(json.segments) ? json.segments : [];
   const segments = raw.map((s) => ({
     from: +(Number(s.start) + start).toFixed(3),
@@ -240,10 +260,10 @@ export async function transcribe({
     // 没有分段信息：退化成"整段一句"，至少能放在对应的格子里
     return {
       segments: [{ from: start, to: end ?? start + 1, text: String(json.text).trim() }],
-      model: actualModel, language: json.language ?? language,
+      model: actualModel, language: json.language ?? effLanguage,
     };
   }
-  return { segments, model: actualModel, language: json.language ?? language };
+  return { segments, model: actualModel, language: json.language ?? effLanguage };
 }
 
 /**
@@ -386,7 +406,8 @@ export async function transcribeLong(options = {}) {
   //  - 配了 key（或本机服务）却没听到任何字：那是**真的**"跑了但没结果" → 交给 `empty`，
   //    上层会写 asr-empty。绝不能反过来把"没跑"写成"跑了没听到话"（0.4.2 之前就是这么写的）。
   // 判据用**这次实际要发的地址**：调用方可以显式给 baseUrl（本机服务走这条路）。
-  const target = { ...ASR_DEFAULTS, baseUrl: rest.baseUrl ?? ASR_DEFAULTS.baseUrl };
+  const cfg = resolveAsrConfig();
+  const target = { ...cfg, baseUrl: rest.baseUrl ?? cfg.baseUrl };
   if (ran === 0 && !canTranscribe(target, rest.apiKey)) return null;
   const merged = mergeSegments(all);
   return { segments: merged, model, language, chunks: windows.length, empty: merged.length === 0 };

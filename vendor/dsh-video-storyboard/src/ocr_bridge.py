@@ -72,6 +72,28 @@ def detect(paths):
     }, ensure_ascii=False))
 
 
+def _parse_rec_result(res):
+    """Parse RapidOCR output in both rec-only 2-tuple (text, conf) and 3-tuple (box, text, conf) forms."""
+    if not res:
+        return [], []
+    if isinstance(res, tuple) and len(res) == 2 and isinstance(res[0], str):
+        items = [res]
+    else:
+        items = res
+    texts = []
+    confs = []
+    for x in items:
+        if not isinstance(x, (list, tuple)):
+            continue
+        if len(x) >= 3:
+            texts.append(str(x[1]))
+            confs.append(float(x[2]))
+        elif len(x) == 2:
+            texts.append(str(x[0]))
+            confs.append(float(x[1]))
+    return texts, confs
+
+
 def read(paths):
     RapidOCR = _engine()
     ocr = RapidOCR(use_det=False, use_cls=False, use_rec=True)
@@ -80,8 +102,7 @@ def read(paths):
     for p in paths:
         try:
             res, _ = ocr(p)
-            texts = [str(x[1]) for x in (res or [])]
-            confs = [float(x[2]) for x in (res or [])]
+            texts, confs = _parse_rec_result(res)
             out.append({
                 "text": " ".join(texts).strip(),
                 "conf": round(sum(confs) / len(confs), 3) if confs else 0.0,

@@ -505,8 +505,21 @@ export async function sniffMedia(url, { browserPath, timeoutMs = 25000, headless
 }
 
 /** 用 ffprobe 远程读每个候选的分辨率 / 时长（带 Referer / UA），读不出来就留空。 */
-export async function probeCandidates(candidates, { ffprobe = 'ffprobe', max = 4, timeoutMs = 15000 } = {}) {
-  const list = (candidates ?? []).filter((c) => isPublicHttpUrl(c?.url)).slice(0, max);
+export async function probeCandidates(candidates, {
+  ffprobe = 'ffprobe', max = 4, timeoutMs = 15000, lookup,
+} = {}) {
+  const prelim = (candidates ?? []).filter((c) => isPublicHttpUrl(c?.url));
+  const list = [];
+  const resolveOpts = lookup ? { lookup } : undefined;
+  for (const cand of prelim) {
+    if (list.length >= max) break;
+    try {
+      await assertFetchableUrlResolved(cand.url, resolveOpts);
+      list.push(cand);
+    } catch {
+      /* 跳过解析到内网/保留地址的候选，既不交给 ffprobe 也不留给下游 */
+    }
+  }
   return Promise.all(list.map(async (cand) => {
     const h = cand.headers ?? {};
     const args = ['-v', 'error', '-user_agent', h['User-Agent'] || SNIFF_UA];

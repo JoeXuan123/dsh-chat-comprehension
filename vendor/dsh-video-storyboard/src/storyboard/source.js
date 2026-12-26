@@ -104,16 +104,18 @@ async function rememberSniffed(key, found) {
 }
 
 /** zoom 远程取高清帧用的高清地址（嗅探来的）：从内存或缓存目录的 meta 里取，都取不到就返回 null。 */
-async function frameSourceOf(input, rec) {
+export async function frameSourceOf(input, rec, { lookup } = {}) {
   let r = rec ?? sniffed.get(normalizeUrl(input));
   if (!r) {
     const entry = flow.get(normalizeUrl(input));
     const meta = entry ? (await readSniffMeta(entry.mediaDir))?.meta : null;
     if (meta) {
       const url = meta.url || input;
-      const st = Array.isArray(meta.sniffCandidates) ? { candidates: meta.sniffCandidates } : await staticSniff(url);
+      const st = Array.isArray(meta.sniffCandidates) && meta.sniffCandidates.length > 0
+        ? { ok: true, candidates: meta.sniffCandidates }
+        : await staticSniff(url);
       if (!st?.ok) return null;
-      const probed = await probeCandidates(st.candidates, { ffprobe: DEFAULT_FFPROBE });
+      const probed = await probeCandidates(st.candidates, { ffprobe: DEFAULT_FFPROBE, ...(lookup ? { lookup } : {}) });
       r = { variants: pickVariants(probed) };
       sniffed.set(normalizeUrl(input), { at: Date.now(), variants: r.variants });
     }
@@ -121,9 +123,15 @@ async function frameSourceOf(input, rec) {
   if (!r?.variants) return null;
   const z = r.variants.zoom;
   if (!z?.url || z.url === r.variants?.scan?.url) return null;   // 和扫描副本同一个文件：直接用本地副本
+  if (!isHttpUrl(z.url)) return null;
+  try {
+    await assertFetchableUrlResolved(z.url, lookup ? { lookup } : undefined);
+  } catch {
+    return null;
+  }
   const h = z.headers ?? {};
   return {
-    uri: z.url, userAgent: h['User-Agent'] || DEFAULT_UA, referer: h.Referer ?? null,
+    uri: z.url, url: z.url, userAgent: h['User-Agent'] || DEFAULT_UA, referer: h.Referer ?? null,
     cookie: h.Cookie ?? null, origin: h.Origin ?? null,
     height: z.height ?? null, expiresAt: Date.now() + 60 * 60_000,
   };
@@ -173,8 +181,44 @@ function progressTap(onProgress) {
   };
 }
 
+/** 手动跟随 30x 重定向，每一跳都做完整 SSRF + DNS 解析校验，防 302 跳到内网/元数据服务。 */
+export async function fetchValidated(rawUrl, {
+  headers = {}, signal, maxRedirects = 5, fetchImpl = fetch, lookup,
+} = {}) {
+  const resolveOpts = lookup ? { lookup } : undefined;
+  let current = await assertFetchableUrlResolved(rawUrl, resolveOpts);
+  let curHeaders = { ...headers };
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const res = await fetchImpl(current, { headers: curHeaders, redirect: 'manual', signal });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return { res, finalUrl: current };
+      try { await res.body?.cancel?.(); } catch { /* ignore */ }
+      if (hop === maxRedirects) {
+        const err = new Error('too many redirects');
+        err.noRetry = true;
+        throw err;
+      }
+      const next = new URL(loc, current).href;
+      const validated = await assertFetchableUrlResolved(next, resolveOpts);
+      if (new URL(validated).hostname !== new URL(current).hostname && 'Cookie' in curHeaders) {
+        curHeaders = { ...curHeaders };
+        delete curHeaders.Cookie;
+      }
+      current = validated;
+      continue;
+    }
+    return { res, finalUrl: current };
+  }
+  const err = new Error('too many redirects');
+  err.noRetry = true;
+  throw err;
+}
+
 /** 渐进式文件（mp4 等）：自己下。支持断点续传（Range），最多重试 4 次。 */
-async function downloadHttp(cand, destDir, { onProgress, timeoutMs = 30 * 60_000 } = {}) {
+export async function downloadHttp(cand, destDir, {
+  onProgress, timeoutMs = 30 * 60_000, maxRedirects = 5, fetchImpl = fetch, lookup,
+} = {}) {
   const ext = (/\.(mp4|m4v|webm|mov|flv|mkv)(\?|$)/i.exec(cand.url.split('#')[0])?.[1] || 'mp4').toLowerCase();
   const dest = join(destDir, `video.${ext}`);
   const part = `${dest}.part`;
@@ -184,8 +228,13 @@ async function downloadHttp(cand, destDir, { onProgress, timeoutMs = 30 * 60_000
     const headers = mediaHeaders(cand);
     if (have > 0) headers.Range = `bytes=${have}-`;
     try {
-      const res = await fetch(cand.url, { headers, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const { res } = await fetchValidated(cand.url, {
+        headers, signal: AbortSignal.timeout(timeoutMs), maxRedirects, fetchImpl, lookup,
+      });
+      if (!res.ok) {
+        try { await res.body?.cancel?.(); } catch { /* ignore */ }
+        throw new Error(`HTTP ${res.status}`);
+      }
       const append = have > 0 && res.status === 206;
       const total = (append ? have : 0) + (Number(res.headers.get('content-length')) || 0);
       let got = append ? have : 0;
@@ -205,6 +254,9 @@ async function downloadHttp(cand, destDir, { onProgress, timeoutMs = 30 * 60_000
       await rename(part, dest);
       return { path: dest, bytes: got };
     } catch (error) {
+      if (error?.noRetry || /refusing to fetch|only http\(s\)/i.test(String(error?.message ?? ''))) {
+        throw error;
+      }
       if (attempt >= 4) throw new Error(`下载失败：${error.message}`);
       await sleep(1000 * attempt);
     }
@@ -255,8 +307,18 @@ async function fetchSniffed(input, rec, opts = {}) {
   const scanHeight = opts.scanHeight ?? 360;
   const key = normalizeUrl(input);
   const scan = rec.variants.scan;
+  const zoom = rec.variants.zoom;
   // 嗅探结果也是从网页里来的：真正下载前再做一次解析后地址检查，防止页面把内网地址塞进来。
-  if (isHttpUrl(scan?.url)) await assertFetchableUrlResolved(scan.url);
+  await assertFetchableUrlResolved(scan?.url);
+  let zoomValid = false;
+  if (zoom?.url && zoom.url !== scan?.url) {
+    try {
+      await assertFetchableUrlResolved(zoom.url);
+      zoomValid = true;
+    } catch {
+      zoomValid = false;
+    }
+  }
   const dir = join(mediaDir(), mediaKey(key, scanHeight));
   const tmp = `${dir}.part`;
   await mkdir(tmp, { recursive: true });
@@ -282,14 +344,17 @@ async function fetchSniffed(input, rec, opts = {}) {
       duration: info?.duration ?? rec.variants.duration ?? null,
       auth: 'sniffed', file: basename(out.path),
       // 候选地址只进缓存文件，供下次（或重启后）重新定位高清流；带签名的链接会自然过期，过期就现嗅一次
-      sniffCandidates: (rec.found.candidates ?? []).map((c) => ({ url: c.url, kind: c.kind, heights: c.heights, height: c.height, shortSide: c.shortSide, duration: c.duration, size: c.size, headers: c.headers })),
+      sniffCandidates: (rec.found.candidates ?? [])
+        .filter((c) => !(zoom?.url && !zoomValid && c.url === zoom.url))
+        .map((c) => ({ url: c.url, kind: c.kind, heights: c.heights, height: c.height, shortSide: c.shortSide, duration: c.duration, size: c.size, headers: c.headers })),
       ...(rec.found.drm ? { drm: true } : {}),
     };
     await writeFile(join(dir, 'meta.json'), JSON.stringify(source, null, 0), 'utf8').catch(() => {});
     rec.at = Date.now();
     flow.set(key, { mediaDir: dir, at: Date.now() });
     await pruneMedia({ dir: mediaDir(), maxBytes: mediaMaxBytes() }).catch(() => {});
-    return { path: out.path, source, frameSource: await frameSourceOf(input, rec) };
+    const frameSource = zoomValid ? await frameSourceOf(input, rec) : null;
+    return { path: file, source, frameSource };
   } catch (error) {
     // 失败时保留 .part 目录供断点续传；由媒体缓存按时间淘汰
     throw new Error(`${error.message}${rec.found.drm ? '（这个页面有 DRM 许可证请求，视频很可能是加密流）' : ''}`);
