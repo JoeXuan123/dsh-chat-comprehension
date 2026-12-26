@@ -3854,7 +3854,7 @@ window.__ModuleLoader__.load({
                 '已内置五大引擎：局部人格（dsh-agent-md）、B站 值班（dsh-bili-scroll）、QQ 专属记忆（dsh-world）、表情包（dsh-meme）、视频分镜（dsh-video-storyboard）；', h('br'),
                 '支持本地语音 CUDA 自动匹配与托管（Qwen3-TTS / vLLM-Omni / CosyVoice / Fish-Speech / GPT-SoVITS）、双向本地 CUDA 语音 MCP 接口，以及可自定义外观参数。', h('br'),
                 '各引擎许可与版权归各自作者所有；本插件以 MIT 发布。'),
-              h('div', { className: 'dc-row', style: { marginTop: '12px' } }, h(Badge, { tone: 'ok' }, mem && mem.version ? 'v' + mem.version : 'v0.6.1'), h(Badge, null, 'DSH 0.3 兼容'), h(Badge, null, 'MCP'), h(Badge, null, 'MIT'))),
+              h('div', { className: 'dc-row', style: { marginTop: '12px' } }, h(Badge, { tone: 'ok' }, mem && mem.version ? 'v' + mem.version : 'v0.6.2'), h(Badge, null, 'DSH 0.3 兼容'), h(Badge, null, 'MCP'), h(Badge, null, 'MIT'))),
             h(Card, { title: '安装与快速上手', sub: '装一次就好' },
               h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
                 '安装本套件：', h('br'), h('code', null, 'dsh plugin --profile web add dsh-chat-comprehension'), h('br'),
