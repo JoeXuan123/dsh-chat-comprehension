@@ -188,13 +188,18 @@ window.__ModuleLoader__.load({
 
     function themeStyleVars(t) {
       const cfg = { ...DEFAULT_THEME, ...(t || {}) }
-      const op = Math.max(0.25, Math.min(0.96, Number(cfg.opacity) || 0.72))
-      const blur = Math.max(0, Math.min(40, Number(cfg.blur) ?? 22))
-      const sat = Math.max(100, Math.min(240, Number(cfg.saturate) || 165))
-      const gloss = Math.max(0, Math.min(1, Number(cfg.gloss) ?? 0.65))
-      const rad = Math.max(10, Math.min(32, Number(cfg.radius) || 22))
-      const glow = Math.max(0, Math.min(1, Number(cfg.glow) ?? 0.55))
-      const fs = Math.max(12, Math.min(16, Number(cfg.fontSize) || 13.5))
+      const num = (v, def) => {
+        if (v === '' || v === null || v === undefined) return def
+        const n = Number(v)
+        return Number.isFinite(n) ? n : def
+      }
+      const op = Math.max(0.25, Math.min(0.96, num(cfg.opacity, 0.72)))
+      const blur = Math.max(0, Math.min(40, num(cfg.blur, 22)))
+      const sat = Math.max(100, Math.min(240, num(cfg.saturate, 165)))
+      const gloss = Math.max(0, Math.min(1, num(cfg.gloss, 0.68)))
+      const rad = Math.max(10, Math.min(32, num(cfg.radius, 22)))
+      const glow = Math.max(0, Math.min(1, num(cfg.glow, 0.55)))
+      const fs = Math.max(12, Math.min(16, num(cfg.fontSize, 13.5)))
       return {
         '--lg-opacity': String(op),
         '--lg-sunken-opacity': String(Math.max(0.18, Math.min(0.88, op * 0.72))),
@@ -688,6 +693,16 @@ window.__ModuleLoader__.load({
     const AIGENGTU_URL = 'https://aigengtu.com/'
     const HIDDEN_DOCTOR_IDS = new Set(['uv', 'venv', 'python', 'ffmpeg', 'yt-dlp', 'tts', 'storyboard', 'qq', 'qqbot-patch', 'engines', 'setup', 'video-tools'])
 
+    function ttsConfigToForm(config) {
+      const form = {}
+      for (const key of TTS_FORM_KEYS) form[key] = config[key] === undefined || config[key] === null ? '' : config[key]
+      form.provider = config.provider || 'off'
+      form.language = config.language || 'Chinese'
+      form.localVoiceMode = (PROMPT_CAPABLE_LOCAL_IDS.includes(form.provider) && config.localVoiceMode === 'prompt') ? 'prompt' : 'clone'
+      form.mcpTransport = config.mcpTransport === 'stdio' ? 'stdio' : 'http'
+      return form
+    }
+
     function errText(error) {
       return String((error && error.message) || error)
     }
@@ -695,6 +710,20 @@ window.__ModuleLoader__.load({
     function samePath(a, b) {
       const norm = (v) => String(v || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
       return norm(a) !== '' && norm(a) === norm(b)
+    }
+
+    /** 构造发往 /api/bili-duty/config 的载荷：显式清空的字段自动写入 clear 数组，避免被服务端空值保护静默忽略。 */
+    function biliConfigPayload(patch) {
+      const body = { ...(patch || {}) }
+      const clear = Array.isArray(body.clear) ? body.clear.slice() : []
+      for (const [k, v] of Object.entries(body)) {
+        if (k === 'clear') continue
+        if (v === '' || v === null || (Array.isArray(v) && v.length === 0)) {
+          if (!clear.includes(k)) clear.push(k)
+        }
+      }
+      if (clear.length) body.clear = clear
+      return body
     }
 
     function useServiceList(name) {
@@ -937,7 +966,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 双向本地 CUDA 语音 MCP 枢纽：对外开放标准 MCP 接口 + 管理本地 CUDA 自训权重模型。 */
-    function LocalMcpHubCard({ mcpInfo, customModels, activeCustomId, busy, onCopy, onRefresh, onRegisterModel, onDeleteModel, onSelectModel }) {
+    function LocalMcpHubCard({ mcpInfo, customModels, activeCustomId, busy, onCopy, onRefresh, onRegisterModel, onDeleteModel, onSelectModel, onDeselectModel }) {
       const [subTab, setSubTab] = useState('server')
       const [showJson, setShowJson] = useState(false)
       const [form, setForm] = useState({ id: '', name: '', engine: 'gpt-sovits', checkpointDir: '', gptWeights: '', sovitsWeights: '', baseUrl: '', refAudio: '', refText: '', notes: '' })
@@ -985,7 +1014,9 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'dc-item-title' }, (m.name || m.id) + (activeCustomId === m.id ? '（当前选用）' : '')),
                   h('div', { className: 'dc-item-sub' }, `${m.id} · ${m.engine}` + (m.checkpointDir ? ` · 权重目录 ${shortPath(m.checkpointDir)}` : '') + (m.baseUrl ? ` · ${m.baseUrl}` : ''))),
                 h('div', { className: 'dc-row', style: { gap: '6px' } },
-                  h(Btn, { icon: 'check', kind: activeCustomId === m.id ? undefined : 'primary', onClick: () => onSelectModel(m) }, activeCustomId === m.id ? '已选' : '选用'),
+                  activeCustomId === m.id
+                    ? h(Btn, { icon: 'refresh', disabled: busy.tts, onClick: () => onDeselectModel && onDeselectModel() }, '取消选用')
+                    : h(Btn, { icon: 'check', kind: 'primary', disabled: busy.tts, onClick: () => onSelectModel(m) }, '选用'),
                   h(Btn, { icon: 'trash', kind: 'danger', disabled: busy['cm-del'], onClick: () => onDeleteModel(m.id) }, '删除')))))
               : h('div', { className: 'dc-note', style: { marginBottom: '10px' } }, '还没有注册本地 CUDA 自训模型。填好下面表单或通过 MCP 工具 tts_register_custom_model 即可登记。'),
             h('div', { className: 'dc-label', style: { marginTop: 0 } }, '注册一个新的本地 CUDA 训练/微调模型'),
@@ -1297,7 +1328,8 @@ window.__ModuleLoader__.load({
                 // 已保存的人格正文由 /chats 一起带回来：第二次打开页面要把内容填回输入框
                 const shown = draftText === undefined ? String(c.content || '') : draftText
                 const saved = modelOf(peerKey)
-                const sel = modelSel[peerKey] || { provider: saved.provider || '', model: saved.model || '', reasoningEffort: saved.reasoningEffort || '' }
+                const baseSel = { provider: saved.provider || '', model: saved.model || '', reasoningEffort: saved.reasoningEffort || '' }
+                const sel = modelSel[peerKey] ? { ...baseSel, ...modelSel[peerKey] } : baseSel
                 const providerOptions = providers.length ? providers : Object.keys(providerModels).map((id) => ({ id, label: id }))
                 const modelOptions = sel.provider ? (providerModels[sel.provider] || []) : []
                 return h('div', { key: peerKey, className: 'dc-block' },
@@ -1316,7 +1348,7 @@ window.__ModuleLoader__.load({
                       onChange: (e) => onDraft(peerKey, e.target.value),
                     }),
                     h('div', { className: 'dc-row', style: { marginTop: '6px' } },
-                      h(Btn, { icon: 'save', kind: 'primary', disabled: busy['chat-' + peerKey], onClick: () => onSavePersona(peerKey) }, busy['chat-' + peerKey] ? '保存中…' : '保存人格'),
+                      h(Btn, { icon: 'save', kind: 'primary', disabled: busy['chat-' + peerKey], onClick: () => onSavePersona(peerKey, shown) }, busy['chat-' + peerKey] ? '保存中…' : '保存人格'),
                       c.hasPersona ? h(Btn, { icon: 'refresh', disabled: busy['chat-del-' + peerKey], onClick: () => onDeletePersona(peerKey) }, '删除专属人格') : null),
                     h('div', { className: 'dc-note', style: { marginTop: '6px', wordBreak: 'break-all' } }, '文件：' + (c.file || '')),
                     h('div', { className: 'dc-row', style: { marginTop: '10px' } },
@@ -1346,12 +1378,12 @@ window.__ModuleLoader__.load({
                         h('label', { className: 'dc-label' }, '模型'),
                         h('select', {
                           className: 'dc-select', value: sel.model, disabled: !sel.provider,
-                          onChange: (e) => onModel(peerKey, { model: e.target.value }),
+                          onChange: (e) => onModel(peerKey, { provider: sel.provider, model: e.target.value, reasoningEffort: sel.reasoningEffort || '' }),
                         },
                           h('option', { value: '' }, '（选一个）'),
                           modelOptions.map((m) => h('option', { key: m.id, value: m.id }, m.label || m.id))))),
                     h('div', { className: 'dc-row', style: { marginTop: '6px' } },
-                      h(Btn, { icon: 'save', kind: 'primary', disabled: busy['chatm-' + peerKey] || !sel.provider || !sel.model, onClick: () => onSaveModel(peerKey) }, busy['chatm-' + peerKey] ? '保存中…' : '保存模型'),
+                      h(Btn, { icon: 'save', kind: 'primary', disabled: busy['chatm-' + peerKey] || !sel.provider || !sel.model, onClick: () => onSaveModel(peerKey, sel) }, busy['chatm-' + peerKey] ? '保存中…' : '保存模型'),
                       saved.provider ? h(Btn, { icon: 'refresh', disabled: busy['chatm-del-' + peerKey], onClick: () => onDeleteModel(peerKey) }, '恢复默认模型') : null,
                       h('span', { className: 'dc-note' }, '只影响这个会话，不动全局默认')),
                     h('div', { className: 'dc-note', style: { marginTop: '6px' } },
@@ -1670,11 +1702,16 @@ window.__ModuleLoader__.load({
 
       const saveRoundModel = useCallback(() => runBusy('round-model', async () => {
         try {
-          await post(BILI + '/config', { roundProvider: roundPick.provider, roundModel: roundPick.model })
+          const cfg = (bili && bili.config) ? bili.config : {}
+          const pick = roundPick || { provider: String(cfg.roundProvider || ''), model: String(cfg.roundModel || '') }
+          const roundProvider = String(pick.provider || '').trim()
+          const roundModel = String(pick.model || '').trim()
+          await post(BILI + '/config', biliConfigPayload({ roundProvider, roundModel }))
+          setRoundPick({ provider: roundProvider, model: roundModel })
           await load()
           say('B站 值班模型已保存', 'ok')
         } catch (error) { say('保存失败：' + errText(error), 'err') }
-      }), [runBusy, roundPick, load, say])
+      }), [runBusy, roundPick, bili, load, say])
 
       const runAllSetup = useCallback(() => runBusy('setup-all', async () => {
         try {
@@ -1741,17 +1778,28 @@ window.__ModuleLoader__.load({
         await checkDoctor()
       }), [runBusy, checkDoctor, say])
 
-      const saveChatPersona = useCallback((peerKey) => runBusy('chat-' + peerKey, async () => {
+      const saveChatPersona = useCallback((peerKey, fallbackText) => runBusy('chat-' + peerKey, async () => {
         try {
-          const text = chatDraft[peerKey] === undefined ? '' : chatDraft[peerKey]
+          let text = chatDraft[peerKey]
+          if (text === undefined) {
+            if (fallbackText !== undefined) {
+              text = String(fallbackText)
+            } else {
+              const row = (chatProfiles && Array.isArray(chatProfiles.chats)) ? chatProfiles.chats.find((c) => c.peerKey === peerKey) : null
+              text = row ? String(row.content || '') : ''
+            }
+          }
           const r = await post(AG + '/chats/persona', { peerKey, text })
-          if (r && r.ok) say('这个 QQ 会话的人格已保存', 'ok')
-          else say('保存失败：' + String((r && r.error) || '未知'), 'err')
-          // 保存成功后清掉本地草稿，重新用服务端正文（否则重开页面/刷新时会显示旧草稿）
-          setChatDraft((prev) => { const next = { ...prev }; delete next[peerKey]; return next })
-          await loadChats()
+          if (r && r.ok) {
+            say('这个 QQ 会话的人格已保存', 'ok')
+            // 保存成功后清掉本地草稿，重新用服务端正文（否则重开页面/刷新时会显示旧草稿）
+            setChatDraft((prev) => { const next = { ...prev }; delete next[peerKey]; return next })
+            await loadChats()
+          } else {
+            say('保存失败：' + String((r && r.error) || '未知'), 'err')
+          }
         } catch (error) { say('保存失败：' + errText(error), 'err') }
-      }), [runBusy, chatDraft, loadChats, say])
+      }), [runBusy, chatDraft, chatProfiles, loadChats, say])
 
       const removeChatPersona = useCallback((peerKey) => runBusy('chat-del-' + peerKey, async () => {
         try {
@@ -1775,15 +1823,25 @@ window.__ModuleLoader__.load({
         } catch (error) { say('保存失败：' + errText(error), 'err') }
       }), [runBusy, loadChats, say])
 
-      const saveChatModel = useCallback((peerKey) => runBusy('chatm-' + peerKey, async () => {
+      const saveChatModel = useCallback((peerKey, fallbackSel) => runBusy('chatm-' + peerKey, async () => {
         try {
-          const sel = chatModelSel[peerKey] || {}
-          const r = await post(AG + '/chats/model', { peerKey, provider: sel.provider || '', model: sel.model || '', reasoningEffort: sel.reasoningEffort || '' })
-          if (r && r.ok) say('这个 QQ 会话的模型已保存', 'ok')
-          else say('保存失败：' + String((r && r.error) || '未知'), 'err')
-          await loadChats()
+          const savedList = (chatProfiles && Array.isArray(chatProfiles.models)) ? chatProfiles.models : []
+          const savedRow = savedList.find((m) => m.peerKey === peerKey) || {}
+          const base = fallbackSel || { provider: savedRow.provider || '', model: savedRow.model || '', reasoningEffort: savedRow.reasoningEffort || '' }
+          const sel = chatModelSel[peerKey] ? { ...base, ...chatModelSel[peerKey] } : base
+          const provider = String(sel.provider || '').trim()
+          const model = String(sel.model || '').trim()
+          if (!provider || !model) { say('请先选择提供商和模型', 'err'); return }
+          const r = await post(AG + '/chats/model', { peerKey, provider, model, reasoningEffort: sel.reasoningEffort || '' })
+          if (r && r.ok) {
+            say('这个 QQ 会话的模型已保存', 'ok')
+            setChatModelSel((prev) => { const next = { ...prev }; delete next[peerKey]; return next })
+            await loadChats()
+          } else {
+            say('保存失败：' + String((r && r.error) || '未知'), 'err')
+          }
         } catch (error) { say('保存失败：' + errText(error), 'err') }
-      }), [runBusy, chatModelSel, loadChats, say])
+      }), [runBusy, chatModelSel, chatProfiles, loadChats, say])
 
       const removeChatModel = useCallback((peerKey) => runBusy('chatm-del-' + peerKey, async () => {
         try {
@@ -1909,13 +1967,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!tts || ttsForm !== null) return
-        const form = {}
-        for (const key of TTS_FORM_KEYS) form[key] = tts[key] === undefined || tts[key] === null ? '' : tts[key]
-        form.provider = tts.provider || 'off'
-        form.language = tts.language || 'Chinese'
-        form.localVoiceMode = tts.localVoiceMode === 'prompt' ? 'prompt' : 'clone'
-        form.mcpTransport = tts.mcpTransport === 'stdio' ? 'stdio' : 'http'
-        setTtsForm(form)
+        setTtsForm(ttsConfigToForm(tts))
       }, [tts, ttsForm])
 
       // 扫码登录轮询：上一次请求回来后再排下一次，网慢时不会叠起来。
@@ -2087,7 +2139,7 @@ window.__ModuleLoader__.load({
       }), [runBusy, load, say])
 
       const biliPatch = useCallback(async (patch) => {
-        try { await post(BILI + '/config', patch); await load(); return true } catch (error) { say('保存失败：' + errText(error), 'err'); return false }
+        try { await post(BILI + '/config', biliConfigPayload(patch)); await load(); return true } catch (error) { say('保存失败：' + errText(error), 'err'); return false }
       }, [load, say])
 
       const toggleChat = useCallback((id) => {
@@ -2148,9 +2200,26 @@ window.__ModuleLoader__.load({
         return runBusy('tts', async () => {
           try {
             const body = { ...ttsForm, ...(extra || {}) }
+            if (!PROMPT_CAPABLE_LOCAL_IDS.includes(body.provider) && body.localVoiceMode === 'prompt') {
+              body.localVoiceMode = 'clone'
+            }
+            if (body.provider === 'off') body.customModelId = ''
+            if (body.localVoiceMode === 'prompt' && (body.provider === 'qwen3-local' || body.provider === 'qwen3-vllm')) {
+              const curEng = (body.localEngines && body.localEngines[body.provider]) || {}
+              const curModel = curEng.model || (body.provider === 'qwen3-local' ? body.qwenModel : body.model) || ''
+              if (/-base$/i.test(String(curModel).trim())) {
+                const vd = 'Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign'
+                body.model = vd
+                if (body.provider === 'qwen3-local') body.qwenModel = vd
+                body.localEngines = { ...(body.localEngines || {}), [body.provider]: { ...curEng, model: vd } }
+              }
+            }
             if (String(ttsKey || '').trim() !== '') body.apiKey = String(ttsKey).trim()
             const r = await post(CC + '/tts/config', body)
-            if (r && r.config && alive.current) setTts(r.config)
+            if (r && r.config && alive.current) {
+              setTts(r.config)
+              setTtsForm(ttsConfigToForm(r.config))
+            }
             setTtsKey('')
             if (!silent) say('语音设置已保存', 'ok')
             return true
@@ -2223,8 +2292,12 @@ window.__ModuleLoader__.load({
         setMemeBusy(op)
         try {
           const r = await post('/dsh-memes-api', { op, ...(extra || {}) })
-          if (r && r.ok && alive.current) setMeme(r)
-          say(r && r.message ? r.message : '已保存', 'ok')
+          if (r && r.ok) {
+            if (alive.current) setMeme(r)
+            say(r.message ? r.message : '已保存', 'ok')
+          } else {
+            say('表情包设置失败：' + String((r && (r.error || r.message)) || '未知'), 'err')
+          }
         } catch (error) { say('表情包设置失败：' + errText(error), 'err') } finally { if (alive.current) setMemeBusy('') }
       }, [say])
 
@@ -2273,6 +2346,7 @@ window.__ModuleLoader__.load({
           if (alive.current) setMemeUpload({ fileName: '', dataBase64: '', tag: '', caption: '', keywords: '' })
           // 内置图库上传会自动落到「我的收藏」：跟过去，不然刚传的图在当前图库里看不到
           if (r && r.message && String(r.message).includes('我的收藏')) {
+            setMemeQs({ packId: '', tag: '', q: '' })
             void memeManage('setPack', { packId: 'dsh-meme-user' }, {})
           }
         }
@@ -2287,7 +2361,7 @@ window.__ModuleLoader__.load({
           caption: memeEdit.caption,
           keywords: memeEdit.keywords,
         }, memeQs)
-        const done = () => { if (alive.current) setMemeEdit(null) }
+        const done = (r) => { if (r && r.ok && alive.current) setMemeEdit(null) }
         return pending && typeof pending.then === 'function' ? pending.then(done) : pending
       }, [memeEdit, memeManage, memeQs])
 
@@ -2325,44 +2399,85 @@ window.__ModuleLoader__.load({
 
       /** 扫描图库目录：发现一次导入很多张时，自动生成让 AI 分类/写描述的提示词。 */
       const scanMemeGallery = useCallback(() => runBusy('meme-scan', async () => {
-        const activeId = (meme && meme.packId) || ''
-        const before = new Set(((memeView && memeView.memes) || []).map((m) => m.path))
+        const activeId = (meme && meme.packId) || (memeView && memeView.packId) || ''
+        const targetId = memeQs.packId || activeId
+        const isFiltered = Boolean(memeQs.tag || memeQs.q)
+        let before = new Set(((memeView && memeView.memes) || []).map((m) => m.path))
+        if (isFiltered || (memeView && targetId && memeView.packId !== targetId)) {
+          try {
+            const snap = await get('/dsh-memes-api' + (targetId ? '?packId=' + encodeURIComponent(targetId) : ''))
+            if (snap && snap.ok && Array.isArray(snap.memes)) {
+              before = new Set(snap.memes.map((m) => m.path))
+            }
+          } catch { /* ignore */ }
+        }
         try {
-          const r = await post('/dsh-memes-api', { op: 'scanPack', packId: activeId })
+          const r = await post('/dsh-memes-api', { op: 'scanPack', packId: targetId })
           if (!r || !r.ok) {
             say('扫描失败：' + String((r && (r.error || r.message)) || '未知'), 'err')
             return
           }
-          await loadMeme()
-          const d = await loadMemeView({})
-          const after = ((d && d.memes) || [])
-          const addedPaths = after.map((m) => m.path).filter((path) => !before.has(path))
+          const relocated = Number(r.relocated) || 0
+          let d = null
+          let addedPaths = []
+          if (relocated > 0) {
+            // 扫描内置图库时新图会搬到「我的收藏」：同步切换并刷新「我的收藏」，免得刷成原内置图库看不到新图
+            try {
+              const switched = await post('/dsh-memes-api', { op: 'setPack', packId: 'dsh-meme-user' })
+              if (switched && switched.ok && alive.current) setMeme(switched)
+            } catch { /* ignore */ }
+            if (alive.current) setMemeQs({ packId: '', tag: '', q: '' })
+            await loadMeme()
+            d = await loadMemeView({ packId: 'dsh-meme-user' })
+            const after = ((d && d.memes) || [])
+            addedPaths = after
+              .filter((m) => !m.captioned_at)
+              .sort((a, b) => (Number(b.mtime) || 0) - (Number(a.mtime) || 0))
+              .slice(0, relocated)
+              .map((m) => m.path)
+          } else {
+            await loadMeme()
+            const refreshQs = { ...memeQs, ...(memeQs.packId ? {} : (targetId ? { packId: targetId } : {})) }
+            d = await loadMemeView(refreshQs)
+            let fullAfter = ((d && d.memes) || [])
+            if (isFiltered) {
+              try {
+                const snap = await get('/dsh-memes-api' + (targetId ? '?packId=' + encodeURIComponent(targetId) : ''))
+                if (snap && snap.ok && Array.isArray(snap.memes)) fullAfter = snap.memes
+              } catch { /* ignore */ }
+            }
+            addedPaths = fullAfter.map((m) => m.path).filter((path) => !before.has(path))
+          }
           const count = Number(r.added) || addedPaths.length
           if (count <= 0) {
             say(r.message || '没有发现新图片（目录里的图都已入索引）', 'ok')
             return
           }
-          say('扫描完成：新增 ' + count + ' 张' + (r.pruned ? '，清理 ' + r.pruned + ' 条失效记录' : ''), 'ok')
+          say('扫描完成：新增 ' + count + ' 张' + (r.pruned ? '，清理 ' + r.pruned + ' 条失效记录' : '') + (relocated > 0 ? '（已搬入「我的收藏」）' : ''), 'ok')
           const tags = (d && d.tags) || (memeView && memeView.tags) || []
           setMemePrompt(buildMemePrompt({ paths: addedPaths, tags }))
           const batch = count >= 5 || (memeFolderOpened && count >= 2)
           if (batch) { setMemeBatch({ count, paths: addedPaths, at: Date.now() }); setMemePromptOpen(true) }
           setMemeFolderOpened(false)
         } catch (error) { say('扫描失败：' + errText(error), 'err') }
-      }), [meme, memeView, memeFolderOpened, loadMeme, loadMemeView, say])
+      }), [runBusy, meme, memeView, memeQs, memeFolderOpened, loadMeme, loadMemeView, say])
 
       const pickTtsProvider = useCallback((id) => {
         const preset = (tts && Array.isArray(tts.presets) ? tts.presets : []).find((x) => x.id === id)
         setTtsForm((form) => ({
           ...(form || {}),
           provider: id,
-          ...(!PROMPT_CAPABLE_LOCAL_IDS.includes(id) && CLONE_LOCAL_IDS.includes(id) ? { localVoiceMode: 'clone' } : {}),
+          customModelId: '',
+          ...(!PROMPT_CAPABLE_LOCAL_IDS.includes(id) ? { localVoiceMode: 'clone' } : {}),
           ...(preset ? { baseUrl: preset.baseUrl, model: preset.model, voice: preset.voice, language: preset.language } : {}),
         }))
       }, [tts])
 
       const editTts = useCallback((key, value) => setTtsForm((form) => {
         const next = { ...(form || {}), [key]: value }
+        if (key === 'refAudio' && String(next.voice || '').startsWith('clone:')) {
+          next.voice = ''
+        }
         if (['qwenModel', 'qwenSource', 'qwenDevice', 'qwenPort', 'qwenHost', 'qwenAutoStart'].includes(key)) {
           const map = { qwenModel: 'model', qwenSource: 'source', qwenDevice: 'device', qwenPort: 'port', qwenHost: 'host', qwenAutoStart: 'autoStart' }
           const cur = (next.localEngines && next.localEngines['qwen3-local']) || {}
@@ -2370,6 +2485,38 @@ window.__ModuleLoader__.load({
         }
         return next
       }), [])
+
+      const switchLocalVoiceMode = useCallback((mode) => {
+        const nextMode = mode === 'prompt' ? 'prompt' : 'clone'
+        const curProvider = ttsForm && ttsForm.provider
+        const curEng = (curProvider && ttsForm && ttsForm.localEngines && ttsForm.localEngines[curProvider]) || {}
+        const curModel = curEng.model || (curProvider === 'qwen3-local' ? (ttsForm && ttsForm.qwenModel) : (ttsForm && ttsForm.model)) || ''
+        const willSwitchFromBase = nextMode === 'prompt'
+          && (curProvider === 'qwen3-local' || curProvider === 'qwen3-vllm')
+          && /-base$/i.test(String(curModel).trim())
+        setTtsForm((form) => {
+          const f = form || {}
+          const next = { ...f, localVoiceMode: nextMode }
+          if (nextMode === 'prompt' && (f.provider === 'qwen3-local' || f.provider === 'qwen3-vllm')) {
+            const eng = (f.localEngines && f.localEngines[f.provider]) || {}
+            const model = eng.model || (f.provider === 'qwen3-local' ? f.qwenModel : f.model) || ''
+            if (/-base$/i.test(String(model).trim())) {
+              const vd = 'Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign'
+              next.model = vd
+              if (f.provider === 'qwen3-local') next.qwenModel = vd
+              next.localEngines = { ...(f.localEngines || {}), [f.provider]: { ...eng, model: vd } }
+            }
+          }
+          return next
+        })
+        if (willSwitchFromBase) {
+          const engState = localHub && localHub.engines && localHub.engines[curProvider]
+          const isRunning = Boolean(engState && engState.server && ['starting', 'loading', 'ready'].includes(engState.server.state))
+          say(isRunning
+            ? '已自动将模型从 Base 切为 1.7B-VoiceDesign；请先点下方「停止服务」再「保存并启动服务」生效'
+            : '已自动将模型从 Base 切为 1.7B-VoiceDesign（支持写提示词合成），点「保存设置」或「启动服务」生效', 'ok')
+        }
+      }, [ttsForm, localHub, say])
 
       const editLocalEngine = useCallback((engineId, key, value) => setTtsForm((form) => {
         const f = form || {}
@@ -2381,24 +2528,45 @@ window.__ModuleLoader__.load({
           if (rev[key]) next[rev[key]] = value
         }
         if (key === 'model' && f.provider === engineId) next.model = value
+        if (key === 'port' && f.provider === engineId && Number(value) >= 1024 && Number(value) <= 65535) {
+          const curBase = String(f.baseUrl || '').trim()
+          if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/.*)?$/i.test(curBase)) {
+            try {
+              const u = new URL(curBase)
+              u.port = String(Number(value))
+              next.baseUrl = u.href.replace(/\/$/, '')
+            } catch { /* ignore */ }
+          }
+        }
         return next
       }), [])
 
       const testTts = useCallback(() => runBusy('tts-test', async () => {
         setTtsProbe(null)
         try {
-          const r = await post(CC + '/tts/test', { provider: ttsForm && ttsForm.provider, baseUrl: ttsForm && ttsForm.baseUrl, qwenPort: ttsForm && ttsForm.qwenPort })
+          const provider = ttsForm && ttsForm.provider
+          const localEngines = (ttsForm && ttsForm.localEngines && typeof ttsForm.localEngines === 'object') ? ttsForm.localEngines : undefined
+          const eng = (provider && localEngines && localEngines[provider]) || {}
+          const port = Number(eng.port) >= 1024 && Number(eng.port) <= 65535 ? Number(eng.port) : undefined
+          const qwenPort = (ttsForm && ttsForm.qwenPort) || (localEngines && localEngines['qwen3-local'] && localEngines['qwen3-local'].port)
+          const key = String(ttsKey || '').trim()
+          const r = await post(CC + '/tts/test', {
+            provider,
+            baseUrl: ttsForm && ttsForm.baseUrl,
+            ...(port !== undefined ? { port } : {}),
+            ...(qwenPort !== undefined ? { qwenPort } : {}),
+            ...(localEngines ? { localEngines } : {}),
+            ...(key ? { apiKey: key } : {}),
+          })
           if (alive.current) setTtsProbe(r)
         } catch (error) { if (alive.current) setTtsProbe({ ok: false, detail: errText(error) }) }
-      }), [runBusy, ttsForm])
+      }), [runBusy, ttsForm, ttsKey])
 
       // 保存后的 TTS 配置回来时，表单也跟着换（模型 / 声音可能被「用这个声音」改了）
       const adoptTts = useCallback((config) => {
         if (!config || !alive.current) return
         setTts(config)
-        const form = {}
-        for (const key of TTS_FORM_KEYS) form[key] = config[key] === undefined || config[key] === null ? '' : config[key]
-        setTtsForm(form)
+        setTtsForm(ttsConfigToForm(config))
       }, [])
 
       const engineInstall = useCallback((engineId) => runBusy('eng-install', async () => {
@@ -2477,6 +2645,8 @@ window.__ModuleLoader__.load({
         const preset = (tts && Array.isArray(tts.presets) ? tts.presets : []).find((x) => x.id === target)
         const patch = {
           provider: target,
+          customModelId: '',
+          ...(!PROMPT_CAPABLE_LOCAL_IDS.includes(target) ? { localVoiceMode: 'clone' } : {}),
           ...(preset ? { baseUrl: preset.baseUrl, model: preset.model, voice: preset.voice, language: preset.language } : {}),
           ...(suit && MANAGED_LOCAL_IDS.includes(target) ? {
             model: suit.recommendedModel || (preset && preset.model) || '',
@@ -2586,6 +2756,8 @@ window.__ModuleLoader__.load({
           const preset = (tts && Array.isArray(tts.presets) ? tts.presets : []).find((x) => x.id === providerId)
           const patch = {
             provider: providerId,
+            customModelId: '',
+            ...(!PROMPT_CAPABLE_LOCAL_IDS.includes(providerId) ? { localVoiceMode: 'clone' } : {}),
             ...(preset ? { baseUrl: preset.baseUrl, model: preset.model, voice: preset.voice, language: preset.language } : {}),
           }
           const r = await post(CC + '/tts/config', patch)
@@ -2597,12 +2769,14 @@ window.__ModuleLoader__.load({
       const probeMcpTools = useCallback(() => runBusy('mcp-probe', async () => {
         setMcpProbe(null)
         try {
+          const key = String(ttsKey || '').trim()
           const r = await post(CC + '/tts/mcp/probe', {
             mcpTransport: (ttsForm && ttsForm.mcpTransport) || 'http',
             mcpUrl: (ttsForm && ttsForm.mcpUrl) || '',
             mcpCommand: (ttsForm && ttsForm.mcpCommand) || '',
             mcpArgs: (ttsForm && ttsForm.mcpArgs) || '',
             mcpCwd: (ttsForm && ttsForm.mcpCwd) || '',
+            ...(key ? { apiKey: key } : {}),
           })
           if (alive.current) {
             setMcpProbe(r)
@@ -2612,7 +2786,7 @@ window.__ModuleLoader__.load({
             }
           }
         } catch (error) { if (alive.current) setMcpProbe({ ok: false, error: errText(error), tools: [] }) }
-      }), [runBusy, ttsForm, editTts])
+      }), [runBusy, ttsForm, ttsKey, editTts])
 
       const registerCustomModel = useCallback((modelInput) => runBusy('cm-add', async () => {
         try {
@@ -2629,13 +2803,35 @@ window.__ModuleLoader__.load({
 
       const deleteCustomModel = useCallback((id) => runBusy('cm-del', async () => {
         try {
+          const wasActive = Boolean((ttsForm && ttsForm.customModelId === id) || (tts && tts.customModelId === id))
           const r = await post(CC + '/tts/custom-models/delete', { id })
           if (r && r.ok && alive.current) {
             setCustomModels(Array.isArray(r.models) ? r.models : [])
+            if (r.config) {
+              setTts(r.config)
+              if (wasActive) {
+                setTtsForm((f) => (f ? { ...f, customModelId: r.config.customModelId || '' } : f))
+              }
+            } else if (wasActive) {
+              try {
+                const cleared = await post(CC + '/tts/config', { customModelId: '' })
+                if (cleared && cleared.config) adoptTts(cleared.config)
+              } catch { /* ignore */ }
+              if (alive.current) setTtsForm((f) => (f ? { ...f, customModelId: '' } : f))
+            }
             say('已删除自定义模型：' + id, 'ok')
           }
         } catch (error) { say('删除失败：' + errText(error), 'err') }
-      }), [runBusy, say])
+      }), [runBusy, ttsForm, tts, adoptTts, say])
+
+      const deselectCustomModel = useCallback(() => runBusy('tts', async () => {
+        try {
+          const r = await post(CC + '/tts/config', { customModelId: '' })
+          if (r && r.config) adoptTts(r.config)
+          else if (alive.current) setTtsForm((f) => (f ? { ...f, customModelId: '' } : f))
+          say('已取消选用自定义模型', 'ok')
+        } catch (error) { say('取消失败：' + errText(error), 'err') }
+      }), [runBusy, adoptTts, say])
 
       const selectCustomModel = useCallback((m) => runBusy('tts', async () => {
         if (!m) return
@@ -2645,7 +2841,7 @@ window.__ModuleLoader__.load({
             customModelId: m.id,
             localVoiceMode: 'clone',
             ...(m.baseUrl ? (m.engine === 'mcp-local' ? { mcpUrl: m.baseUrl, mcpTransport: 'http' } : { baseUrl: m.baseUrl }) : {}),
-            ...(m.refAudio ? { refAudio: m.refAudio } : {}),
+            ...(m.refAudio ? { refAudio: m.refAudio, voice: '' } : {}),
             ...(m.refText ? { refText: m.refText } : {}),
             ...(m.checkpointDir && MANAGED_LOCAL_IDS.includes(m.engine) ? { model: m.checkpointDir, ...(m.engine === 'qwen3-local' ? { qwenModel: m.checkpointDir } : {}), localEngines: { [m.engine]: { model: m.checkpointDir } } } : {}),
           }
@@ -2716,6 +2912,7 @@ window.__ModuleLoader__.load({
       const memPeers = memInfo && Array.isArray(memInfo.peers) ? memInfo.peers : []
       const memePromptDefault = buildMemePrompt({ tags: memeView ? memeView.tags : [], paths: memeBatch ? memeBatch.paths : [] })
       const memePromptShown = memePrompt || memePromptDefault
+      const isMemeBusy = Boolean(memeBusy || Object.keys(busy).some((k) => k.startsWith('meme-')))
       const qqServiceOk = Boolean(mem && mem.qqService && mem.qqService.available)
       const engineMountState = (id) => (mem && Array.isArray(mem.engines) ? mem.engines.find((e) => e && e.id === id) : null)
       const engineRow = (id, label, loaded, loadedDetail, command) => {
@@ -2974,7 +3171,12 @@ window.__ModuleLoader__.load({
             h(ChatProfileCard, {
               data: chatProfiles, modelsInfo, busy, draft: chatDraft, modelSel: chatModelSel,
               onDraft: (peerKey, text) => setChatDraft((prev) => ({ ...prev, [peerKey]: text })),
-              onModel: (peerKey, patch) => setChatModelSel((prev) => ({ ...prev, [peerKey]: { ...(prev[peerKey] || {}), ...patch } })),
+              onModel: (peerKey, patch) => setChatModelSel((prev) => {
+                const savedList = (chatProfiles && Array.isArray(chatProfiles.models)) ? chatProfiles.models : []
+                const savedRow = savedList.find((m) => m.peerKey === peerKey) || {}
+                const base = prev[peerKey] || { provider: savedRow.provider || '', model: savedRow.model || '', reasoningEffort: savedRow.reasoningEffort || '' }
+                return { ...prev, [peerKey]: { ...base, ...patch } }
+              }),
               onSavePersona: saveChatPersona, onDeletePersona: removeChatPersona,
               onSaveModel: saveChatModel, onDeleteModel: removeChatModel, onWorkspace: saveChatWorkspace,
               onRefresh: loadChats,
@@ -3001,7 +3203,7 @@ window.__ModuleLoader__.load({
                   : h('div', { className: 'dc-empty' }, !mem ? (loading ? '读取中…' : '读不到 /api/companion/state。') : '还没有记忆镜像。在 QQ 里说句话就会生成。')),
               h(Card, { title: '规则', sub: '简单说' },
                 h('div', { className: 'dc-note', style: { lineHeight: '1.9', whiteSpace: 'pre-line' } },
-                  '· 私聊和每个群各自一组记忆，只读自己这个聊天用过的对话；\n· 换过对话（比如悄悄开新窗口）时，上一段只作为「以前说过的话」被读取；\n· 别的 QQ 聊天不会读到这边说的话；\n· 私聊镜像在 .dsh/agents/qq-memory.md，群聊是 qq-memory-group-<群号后8位>.md。'),
+                  '· 私聊和每个群各自一组记忆，只读自己这个聊天用过的对话；\n· 换过对话（比如悄悄开新窗口）时，上一段只作为「以前说过的话」被读取；\n· 别的 QQ 聊天不会读到这边说的话；\n· 私聊镜像在 .dsh/agents/qq-memory-c2c-<后8位>.md，群聊是 qq-memory-group-<群号后8位>.md。'),
                 h('div', { className: 'dc-row', style: { marginTop: '12px' } },
                   h(Btn, { icon: 'copy', disabled: !(memInfo && memInfo.mirrorPath), onClick: () => copy(memInfo && memInfo.mirrorPath, '镜像文件路径') }, '复制镜像路径'),
                   h(Btn, { icon: 'copy', disabled: !(memInfo && memInfo.path), onClick: () => copy(memInfo && memInfo.path, '记忆清单路径') }, '复制清单路径'),
@@ -3085,14 +3287,14 @@ window.__ModuleLoader__.load({
                           ? h('select', { className: 'dc-select', value: pick.provider, onChange: (e) => setRoundPick({ provider: e.target.value, model: '' }) },
                               h('option', { value: '' }, '（跟默认模型）'),
                               providers.map((p) => h('option', { key: p.id, value: p.id }, p.label || p.id)))
-                          : h('input', { className: 'dc-input', defaultValue: pick.provider, placeholder: 'deepseek-account', onBlur: (e) => setRoundPick({ ...pick, provider: e.target.value.trim() }) })),
+                          : h('input', { className: 'dc-input', value: pick.provider, placeholder: 'deepseek-account', onChange: (e) => setRoundPick({ provider: e.target.value, model: pick.model }) })),
                       h('div', { style: { flex: 1 } },
                         h('label', { className: 'dc-label' }, '模型'),
                         models.length
                           ? h('select', { className: 'dc-select', value: pick.model, disabled: !pick.provider, onChange: (e) => setRoundPick({ ...pick, model: e.target.value }) },
                               h('option', { value: '' }, '（跟默认）'),
                               models.map((m) => h('option', { key: m.id, value: m.id }, m.label || m.id)))
-                          : h('input', { className: 'dc-input', defaultValue: pick.model, placeholder: 'deepseek-flash', onBlur: (e) => setRoundPick({ ...pick, model: e.target.value.trim() }) }))),
+                          : h('input', { className: 'dc-input', value: pick.model, placeholder: 'deepseek-flash', onChange: (e) => setRoundPick({ provider: pick.provider, model: e.target.value }) }))),
                     h('div', { className: 'dc-row', style: { marginTop: '10px' } },
                       h(Btn, { icon: 'save', kind: 'primary', disabled: busy['round-model'] || !biliReady, onClick: saveRoundModel }, busy['round-model'] ? '保存中…' : '确认')),
                     h('div', { className: 'dc-note', style: { marginTop: '8px' } },
@@ -3117,8 +3319,8 @@ window.__ModuleLoader__.load({
                     h('option', { value: 'both' }, '评论 + 私信'),
                     h('option', { value: 'off' }, '只写报告')),
                   h('label', { className: 'dc-note', htmlFor: 'dc-dm-uid' }, '收件人'),
-                  h(DraftField, { id: 'dc-dm-uid', 'data-narrow': '', style: { width: '120px' }, type: 'number', disabled: !biliReady,
-                    value: String(biliCfg.dmUid || 0), normalize: (v) => Number(v) || 0, onCommit: (v) => biliPatch({ dmUid: v }) })),
+                  h(DraftField, { id: 'dc-dm-uid', 'data-narrow': '', style: { width: '120px' }, type: 'number', min: 0, disabled: !biliReady,
+                    value: String(biliCfg.dmUid || 0), normalize: (v) => Math.max(0, Math.floor(Number(v) || 0)), onCommit: (v) => biliPatch({ dmUid: v }) })),
                 h(ToggleRow, { label: '自动公开评论', note: '默认关；开了会真的在视频下 @ 人', disabled: !biliReady, on: Boolean(biliCfg.autoComment), onChange: (v) => biliPatch({ autoComment: v }) }),
                 biliCfg.autoComment ? h('div', { className: 'dc-row' },
                   h(DraftField, { placeholder: '@ 谁（昵称）', 'aria-label': '@ 谁（昵称）', value: biliCfg.mentionName || '', onCommit: (v) => biliPatch({ mentionName: v }) }),
@@ -3137,8 +3339,8 @@ window.__ModuleLoader__.load({
                     h('option', { value: 'brief' }, '薄版'),
                     h('option', { value: 'off' }, '不写')),
                   h('label', { className: 'dc-label', style: { margin: 0, marginLeft: '10px' }, htmlFor: 'dc-fav' }, '收藏夹 ID'),
-                  h(DraftField, { id: 'dc-fav', 'data-narrow': '', style: { width: '110px' }, type: 'number', disabled: !biliReady,
-                    value: String(biliCfg.favFolderId || 0), normalize: (v) => Number(v) || 0, onCommit: (v) => biliPatch({ favFolderId: v }) })),
+                  h(DraftField, { id: 'dc-fav', 'data-narrow': '', style: { width: '110px' }, type: 'number', min: 0, disabled: !biliReady,
+                    value: String(biliCfg.favFolderId || 0), normalize: (v) => Math.max(0, Math.floor(Number(v) || 0)), onCommit: (v) => biliPatch({ favFolderId: v }) })),
                 h(ToggleRow, { label: '无字幕时本地转写', note: '要另装 Whisper 依赖；默认关', disabled: !biliReady, on: Boolean(biliCfg.transcribe), onChange: (v) => biliPatch({ transcribe: v }) }),
                 biliCfg.transcribe ? h(Btn, { icon: 'save', disabled: busy.asr, onClick: () => runBusy('asr', () => post(BILI + '/install-asr', {}).then(() => say('开始装转写依赖，日志里看进度', 'ok')).catch((e) => say(errText(e), 'err'))) }, '装转写依赖') : null,
               )),
@@ -3160,7 +3362,7 @@ window.__ModuleLoader__.load({
                   note: '关掉后模型不再主动配图/发图；send_meme 工具和图库不受影响',
                   on: meme.promptEnabled !== false,
                   onChange: (v) => memeOp('setPromptEnabled', { enabled: v }),
-                  disabled: Boolean(memeBusy),
+                  disabled: isMemeBusy,
                 }),
                 h('div', { className: 'dc-row', style: { margin: '8px 0' } },
                   h(Badge, { tone: qqServiceOk ? 'ok' : 'warn' }, qqServiceOk ? 'QQ 发图通道已接' : 'QQ 发图通道未接'),
@@ -3173,7 +3375,7 @@ window.__ModuleLoader__.load({
                       h('div', { className: 'dc-item-sub' }, (p.count || 0) + ' 张' + (p.enabled ? ' · 已启用' : ' · 已关闭'))),
                     h('div', { className: 'dc-switch-ctl' },
                       h('span', { className: 'dc-switch-state', 'data-on': p.enabled ? '' : undefined, 'aria-hidden': true }, p.enabled ? '开' : '关'),
-                      h(Switch, { on: Boolean(p.enabled), disabled: Boolean(memeBusy), label: '图库 ' + (p.name || p.id), onChange: (v) => memeOp('setPackEnabled', { packId: p.id, enabled: v }) })))))
+                      h(Switch, { on: Boolean(p.enabled), disabled: isMemeBusy, label: '图库 ' + (p.name || p.id), onChange: (v) => memeOp('setPackEnabled', { packId: p.id, enabled: v }) })))))
                   : h('div', { className: 'dc-empty' }, '还没有图库；在图库管理里上传或导入。'),
                 h('div', { className: 'dc-row', style: { marginTop: '12px' } },
                   h(Btn, { icon: 'open', onClick: () => window.open('/memes-panel', '_blank', 'noopener') }, '打开图库管理'),
@@ -3201,9 +3403,9 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dc-meme-upload', style: { marginTop: 0 } },
                       h('div', { className: 'dc-label', style: { marginTop: 0 } }, '批量导入：直接打开文件夹拷图片'),
                       h('div', { className: 'dc-row', style: { flexWrap: 'wrap' } },
-                        h(Btn, { icon: 'folder', disabled: Boolean(memeBusy), onClick: () => openMemeFolder('user') }, '打开「我的收藏」文件夹'),
-                        h(Btn, { icon: 'folder', disabled: Boolean(memeBusy), onClick: () => openMemeFolder('packs') }, '打开图库根目录'),
-                        h(Btn, { icon: 'refresh', kind: 'primary', disabled: Boolean(memeBusy) || !isActiveView, onClick: scanMemeGallery }, '扫描当前图库目录'),
+                        h(Btn, { icon: 'folder', disabled: isMemeBusy, onClick: () => openMemeFolder('user') }, '打开「我的收藏」文件夹'),
+                        h(Btn, { icon: 'folder', disabled: isMemeBusy, onClick: () => openMemeFolder('packs') }, '打开图库根目录'),
+                        h(Btn, { icon: 'refresh', kind: 'primary', disabled: isMemeBusy || !isActiveView, onClick: scanMemeGallery }, '扫描当前图库目录'),
                         h(Btn, { icon: 'copy', disabled: !memeFolders, onClick: () => copy((memeFolders && memeFolders.userPack) || '', '文件夹路径') }, '复制路径')),
                       h('div', { className: 'dc-note', style: { marginTop: '6px' } },
                         '把图片拷进去后点「扫描当前图库目录」。自己拷进去的图默认只有文件名，需要补分类和描述 —— 右侧上方「让 AI 分类 / 写描述」有现成提示词，展开可编辑。'),
@@ -3217,7 +3419,7 @@ window.__ModuleLoader__.load({
                         h('input', { className: 'dc-input', value: memeUpload.caption, placeholder: '描述（模型看这个）', onChange: (e) => setMemeUpload((u) => ({ ...u, caption: e.target.value })) })),
                       h('input', { className: 'dc-input', style: { marginTop: '6px' }, value: memeUpload.keywords, placeholder: '关键词（空格分隔，方便以后搜）', onChange: (e) => setMemeUpload((u) => ({ ...u, keywords: e.target.value })) }),
                       h('div', { className: 'dc-row', style: { marginTop: '8px' } },
-                        h(Btn, { icon: 'save', kind: 'primary', disabled: Boolean(memeBusy) || !memeUpload.dataBase64 || !memeUpload.tag, onClick: uploadMeme }, memeUpload.dataBase64 ? '上传这张' : '先选一张图'),
+                        h(Btn, { icon: 'save', kind: 'primary', disabled: isMemeBusy || !memeUpload.dataBase64 || !memeUpload.tag, onClick: uploadMeme }, memeUpload.dataBase64 ? '上传这张' : '先选一张图'),
                         h('span', { className: 'dc-note' }, memeUpload.fileName || '支持 png / jpg / gif / webp，最大 8MB')),
                       h('div', { className: 'dc-note', style: { marginTop: '6px' } }, '「大肥鱼」这类内置图库会随插件升级重置：要长期收藏请用「我的收藏」；动图 GIF 会保留动画。')) : null,
                     h('div', { style: { marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--cy-line)' } },
@@ -3240,7 +3442,7 @@ window.__ModuleLoader__.load({
                       !isActiveView ? h('div', { className: 'dc-banner', style: { marginTop: '10px' } },
                         '正在查看别的图库：可以浏览，但要编辑 / 删除 / 上传，先把它设为当前图库。',
                         h('div', { className: 'dc-row', style: { marginTop: '6px' } },
-                          h(Btn, { icon: 'check', kind: 'primary', disabled: Boolean(memeBusy), onClick: () => memeManage('setPack', { packId: viewingId }, {}) }, '设为当前图库'))) : null,
+                          h(Btn, { icon: 'check', kind: 'primary', disabled: isMemeBusy, onClick: () => memeManage('setPack', { packId: viewingId }, {}) }, '设为当前图库'))) : null,
                       shownRows.length ? h('div', null,
                         h('div', { className: 'dc-meme-grid' }, shownRows.map((m) => {
                           const editing = memeEdit && memeEdit.path === m.path
@@ -3255,11 +3457,11 @@ window.__ModuleLoader__.load({
                                 h('input', { className: 'dc-input', style: { marginTop: '4px' }, value: memeEdit.caption, placeholder: '描述（模型看这个）', onChange: (e) => setMemeEdit((x) => ({ ...x, caption: e.target.value })) }),
                                 h('input', { className: 'dc-input', style: { marginTop: '4px' }, value: memeEdit.keywords, placeholder: '关键词（空格分隔）', onChange: (e) => setMemeEdit((x) => ({ ...x, keywords: e.target.value })) }),
                                 h('div', { className: 'dc-row', style: { marginTop: '4px' } },
-                                  h(Btn, { icon: 'save', kind: 'primary', disabled: Boolean(memeBusy), onClick: saveMemeEdit }, '保存'),
-                                  h(Btn, { onClick: () => setMemeEdit(null) }, '取消')))
+                                  h(Btn, { icon: 'save', kind: 'primary', disabled: isMemeBusy, onClick: saveMemeEdit }, '保存'),
+                                  h(Btn, { disabled: isMemeBusy, onClick: () => setMemeEdit(null) }, '取消')))
                               : h('div', { className: 'dc-row' },
-                                h(Btn, { icon: 'save', disabled: !isActiveView, onClick: () => setMemeEdit({ path: m.path, tag: m.tag || '', caption: m.caption || '', keywords: m.keywords || '' }) }, '编辑'),
-                                h(Btn, { icon: 'trash', kind: 'danger', disabled: !isActiveView, onClick: () => memeManage('delete', { path: m.path }, memeQs) }, '删除')))
+                                h(Btn, { icon: 'save', disabled: !isActiveView || isMemeBusy, onClick: () => setMemeEdit({ path: m.path, tag: m.tag || '', caption: m.caption || '', keywords: m.keywords || '' }) }, '编辑'),
+                                h(Btn, { icon: 'trash', kind: 'danger', disabled: !isActiveView || isMemeBusy, onClick: () => memeManage('delete', { path: m.path }, memeQs) }, '删除')))
                         })),
                         rows.length > 6 ? h('div', { className: 'dc-row', style: { marginTop: '10px', justifyContent: 'space-between' } },
                           h(Badge, null, `当前显示 ${shownRows.length} / ${rows.length} 张`),
@@ -3269,7 +3471,7 @@ window.__ModuleLoader__.load({
                             memeLimit > 6 ? h(Btn, { kind: 'ghost', onClick: () => setMemeLimit(6) }, '收起到 6 张') : null)) : null)
                         : h('div', { className: 'dc-empty', style: { marginTop: '10px' } }, '这个图库里还没有表情包：在上方上传，或点「扫描当前图库目录」把手动拷进去的图片收进来。'),
                       h('div', { className: 'dc-row', style: { marginTop: '10px', flexWrap: 'wrap' } },
-                        h(Btn, { icon: 'refresh', disabled: Boolean(memeBusy), onClick: () => loadMemeView(memeQs) }, '刷新列表'))))
+                        h(Btn, { icon: 'refresh', disabled: isMemeBusy, onClick: () => loadMemeView(memeQs) }, '刷新列表'))))
                 })())),
             h('div', { className: 'dc-list', style: { gap: '16px' } },
               h(Card, {
@@ -3330,7 +3532,7 @@ window.__ModuleLoader__.load({
                   h(Btn, { icon: 'spark', kind: 'primary', onClick: () => pickTtsProvider('deepseek') }, '试试 DeepSeek 云端语音'),
                   h(Btn, { icon: 'play', onClick: () => pickTtsProvider('qwen3-local') }, '配置本地 CUDA 开源模型'),
                   h(Btn, { icon: 'link', onClick: () => pickTtsProvider('mcp-local') }, '接入本地 CUDA 语音 MCP'),
-                  tts && tts.provider !== 'off' ? h(Btn, { icon: 'save', disabled: busy.tts, onClick: () => saveTts({ provider: 'off' }) }, busy.tts ? '保存中…' : '保存「只发送文字」') : null))
+                  tts && (tts.provider !== 'off' || tts.customModelId) ? h(Btn, { icon: 'save', disabled: busy.tts, onClick: () => saveTts({ provider: 'off', customModelId: '', localVoiceMode: 'clone' }) }, busy.tts ? '保存中…' : '保存「只发送文字」') : null))
               : h('div', { className: 'dc-list', style: { gap: '16px' } },
                 ttsLocal ? h(HardwareCudaCard, {
                   hardware: localHub && localHub.hardware,
@@ -3364,13 +3566,16 @@ window.__ModuleLoader__.load({
                               return h('option', { key: p.id, value: p.id }, p.name + (suit ? ` [${suit.badge}]` : ''))
                             }))),
                           ttsPreset && ttsPreset.note ? h('div', { className: 'dc-note', style: { marginTop: '6px' } }, ttsPreset.note) : null,
+                          ttsForm.customModelId ? h('div', { className: 'dc-banner', 'data-tone': 'info', style: { marginTop: '8px', marginBottom: 0, alignItems: 'center', justifyContent: 'space-between' } },
+                            h('span', null, '当前选用自定义模型：' + (((customModels.find((m) => m.id === ttsForm.customModelId) || {}).name) || ttsForm.customModelId)),
+                            h(Btn, { kind: 'ghost', disabled: busy.tts, onClick: deselectCustomModel }, '取消选用')) : null,
 
                           // 本地开源大模型 & MCP：支持纯提示词的引擎展示双模式；其余引擎（GPT-SoVITS / CosyVoice / Fish-Speech）固定走样本克隆
                           isDualLocal ? h('div', { style: { marginTop: '12px' } },
                             h('label', { className: 'dc-label', style: { marginTop: 0 } }, supportsPrompt ? '声音生成方式（本地模型仅保留样本克隆与写提示词）' : '声音生成方式（当前引擎需使用样本克隆）'),
                             supportsPrompt ? h('div', { className: 'dc-seg' },
-                              h('button', { type: 'button', className: 'dc-seg-btn', 'data-active': localMode === 'clone' ? '' : undefined, onClick: () => editTts('localVoiceMode', 'clone') }, '样本克隆（推荐）'),
-                              h('button', { type: 'button', className: 'dc-seg-btn', 'data-active': localMode === 'prompt' ? '' : undefined, onClick: () => editTts('localVoiceMode', 'prompt') }, '写提示词合成')) : null,
+                              h('button', { type: 'button', className: 'dc-seg-btn', 'data-active': localMode === 'clone' ? '' : undefined, onClick: () => switchLocalVoiceMode('clone') }, '样本克隆（推荐）'),
+                              h('button', { type: 'button', className: 'dc-seg-btn', 'data-active': localMode === 'prompt' ? '' : undefined, onClick: () => switchLocalVoiceMode('prompt') }, '写提示词合成')) : null,
                             localMode === 'clone'
                               ? h('div', { style: { marginTop: '10px' } },
                                 h('div', { className: 'dc-row', style: { marginBottom: '6px' } },
@@ -3398,7 +3603,9 @@ window.__ModuleLoader__.load({
                             (ttsForm.mcpTransport || 'http') === 'http'
                               ? h('div', null,
                                 h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-mcp-url' }, 'MCP HTTP 地址'),
-                                h('input', { id: 'dc-mcp-url', className: 'dc-input', value: ttsForm.mcpUrl || '', placeholder: '例：http://127.0.0.1:8765/mcp', onChange: (e) => editTts('mcpUrl', e.target.value) }))
+                                h('input', { id: 'dc-mcp-url', className: 'dc-input', value: ttsForm.mcpUrl || '', placeholder: '例：http://127.0.0.1:8765/mcp', onChange: (e) => editTts('mcpUrl', e.target.value) }),
+                                h('label', { className: 'dc-label', htmlFor: 'dc-mcp-key' }, 'Bearer Token / API Key（可选，只存本机不回显）'),
+                                h('input', { id: 'dc-mcp-key', className: 'dc-input', type: 'password', value: ttsKey, placeholder: tts && tts.hasKey ? '已保存 ' + tts.keyHint + '（留空使用已保存）' : '若 MCP 服务需要 Bearer 鉴权可填在这里', onChange: (e) => setTtsKey(e.target.value), autoComplete: 'off' }))
                               : h('div', null,
                                 h('div', { className: 'dc-row', style: { gap: '10px' } },
                                   h('div', { style: { flex: '1 1 130px' } },
@@ -3515,6 +3722,7 @@ window.__ModuleLoader__.load({
                       onRegisterModel: registerCustomModel,
                       onDeleteModel: deleteCustomModel,
                       onSelectModel: selectCustomModel,
+                      onDeselectModel: deselectCustomModel,
                     }) : null),
 
                   h(Card, { title: '试听与测试', sub: '改完参数直接点「保存并试听」；QQ 语音失败时会自动退回发文字' },
