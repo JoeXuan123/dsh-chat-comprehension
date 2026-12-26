@@ -16,9 +16,10 @@ import { readFileSync } from 'node:fs'
 const PKG = (() => { try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) } catch { return {} } })()
 
 export class McpClient {
-  constructor({ command, args = [], cwd, env, log = () => {} }) {
-    this.cfg = { command, args, cwd, env, log }
+  constructor({ command, args = [], cwd, env, log = () => {}, initTimeoutMs = 60000 }) {
+    this.cfg = { command, args, cwd, env, log, initTimeoutMs }
     this.proc = null
+    this.ready = false
     this.buf = ''
     this.nextId = 1
     this.pending = new Map()
@@ -26,44 +27,78 @@ export class McpClient {
     this.starting = null
   }
 
-  get running() { return Boolean(this.proc) }
+  get running() { return Boolean(this.proc && this.ready) }
 
   async start() {
-    if (this.proc) return
     if (this.starting) return this.starting
+    if (this.proc && this.ready) return
     this.starting = (async () => {
-      const { command, args, cwd, env, log } = this.cfg
-      this.proc = spawn(command, args, {
+      const { command, args, cwd, env, log, initTimeoutMs } = this.cfg
+      this.buf = ''
+      this.stderr = ''
+      this.ready = false
+      const proc = spawn(command, args, {
         cwd,
         env: { ...process.env, ...(env || {}) },
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       })
-      this.proc.stdout.setEncoding('utf8')
-      this.proc.stdout.on('data', (chunk) => this.#onData(chunk))
-      this.proc.stderr.setEncoding('utf8')
-      this.proc.stderr.on('data', (c) => { this.stderr = (this.stderr + c).slice(-4000) })
-      this.proc.on('error', (e) => log(`MCP 子进程启动失败：${e?.message ?? e}`))
-      this.proc.on('exit', (code) => {
-        log(`MCP 子进程退出（code=${code}）`)
-        for (const [, p] of this.pending) p.reject(new Error(`MCP 子进程退出（code=${code}）${this.stderr ? '：' + this.stderr.slice(-300) : ''}`))
+      this.proc = proc
+      const failPending = (err) => {
+        for (const [, p] of this.pending) p.reject(err)
         this.pending.clear()
-        this.proc = null
+      }
+      proc.stdin?.on('error', () => { /* spawn ENOENT / EPIPE 由 proc error/exit 统一接管 */ })
+      proc.stdout?.setEncoding('utf8')
+      proc.stdout?.on('data', (chunk) => { if (this.proc === proc) this.#onData(chunk) })
+      proc.stderr?.setEncoding('utf8')
+      proc.stderr?.on('data', (c) => { if (this.proc === proc) this.stderr = (this.stderr + c).slice(-4000) })
+      proc.on('error', (e) => {
+        log(`MCP 子进程启动失败：${e?.message ?? e}`)
+        if (this.proc === proc) {
+          this.proc = null
+          this.ready = false
+        }
+        failPending(new Error(`MCP 子进程启动失败：${e?.message ?? e}`))
       })
-      await this.#request('initialize', {
-        protocolVersion: '2024-11-05',
-        capabilities: {},
-        clientInfo: { name: PKG.name || 'dsh-bili-scroll', version: PKG.version || '0.0.0' },
+      proc.on('exit', (code) => {
+        log(`MCP 子进程退出（code=${code}）`)
+        if (this.proc === proc) {
+          this.proc = null
+          this.ready = false
+        }
+        failPending(new Error(`MCP 子进程退出（code=${code}）${this.stderr ? '：' + this.stderr.slice(-300) : ''}`))
       })
-      this.#notify('notifications/initialized', {})
-      log('MCP 已就绪')
+      try {
+        await this.#request('initialize', {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          clientInfo: { name: PKG.name || 'dsh-bili-scroll', version: PKG.version || '0.0.0' },
+        }, initTimeoutMs)
+        if (this.proc !== proc) throw new Error('MCP 子进程在初始化期间已退出')
+        this.#notify('notifications/initialized', {})
+        this.ready = true
+        log('MCP 已就绪')
+      } catch (e) {
+        if (this.proc === proc) {
+          this.proc = null
+          this.ready = false
+        }
+        try { proc.kill() } catch { /* 已经没了 */ }
+        failPending(e)
+        throw e
+      }
     })()
     try { await this.starting } finally { this.starting = null }
   }
 
   stop() {
-    try { this.proc?.kill() } catch { /* 已经没了 */ }
+    const proc = this.proc
     this.proc = null
+    this.ready = false
+    for (const [, p] of this.pending) p.reject(new Error('MCP 客户端已停止'))
+    this.pending.clear()
+    try { proc?.kill() } catch { /* 已经没了 */ }
   }
 
   /** 调一个 MCP 工具：能解析成 JSON 就返回对象，否则返回字符串 */

@@ -36,8 +36,6 @@
   disabled: true
 - id: jobs
   disabled: true
-- id: tool-ralph
-  disabled: true
 
 # ── 文件系统：读 / 写 / 搜 —— 一个都不留 ────────────────────────────────────
 - id: tool-fs
@@ -60,8 +58,6 @@
   disabled: true
 - id: tool-subagent-control
   disabled: true
-- id: tool-subagent-list-agents
-  disabled: true
 - id: subagent
   disabled: true
 - id: agent-team
@@ -83,8 +79,6 @@
 - id: skill
   disabled: true
 - id: skill-filesystem
-  disabled: true
-- id: skill-badge
   disabled: true
 - id: tool-skill
   disabled: true

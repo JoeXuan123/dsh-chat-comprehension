@@ -18,23 +18,90 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { dayKey } from './state.mjs'
+import { homedir } from 'node:os'
+import { dayKey, upsertReportSection } from './state.mjs'
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-/** 从判重表里抠出「我们发过的评论」记录：容忍 markdown 表格 / 列表 / 随手写的行 */
+function isTimestampLike(numStr) {
+  // 10 位 Unix 秒时间戳（2014–2039）或 13 位 Unix 毫秒时间戳
+  if (/^1[4-9]\d{8}$/.test(numStr)) return true
+  if (/^1[4-9]\d{11}$/.test(numStr)) return true
+  // 紧凑日期时间 YYYYMMDDHHMM / YYYYMMDDHHMMSS
+  if (/^20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:[01]\d|2[0-3])[0-5]\d(?:[0-5]\d)?$/.test(numStr)) return true
+  return false
+}
+
+function parseCellCommentId(cell, allowNine = false) {
+  const s = String(cell || '').trim()
+  if (!s) return 0
+  const explicit = /^(?:rpid|root)\s*[=:：]\s*(\d{9,})$/i.exec(s)
+  if (explicit) return Number(explicit[1])
+  if (!/^\d+$/.test(s)) return 0
+  if (s.length < (allowNine ? 9 : 10)) return 0
+  if (isTimestampLike(s)) return 0
+  return Number(s)
+}
+
+/** 从判重表里抠出「我们发过的评论」记录：容忍 markdown 表格 / 列表 / 随手写的行，避免把 9 位 UID 或时间戳误当评论 ID */
 export function parseSeen(text) {
   const rows = []
-  for (const line of String(text).split(/\r?\n/)) {
+  let section = 'unknown' // 'comments' | 'watched' | 'unknown'
+  for (const rawLine of String(text).split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (/^##\s+/.test(line)) {
+      if (/评论记录/.test(line)) section = 'comments'
+      else if (/看过的视频/.test(line)) section = 'watched'
+      else section = 'unknown'
+      continue
+    }
     const bv = /BV[0-9A-Za-z]{10}/.exec(line)
     if (!bv) continue
-    const nums = [...line.matchAll(/\b(\d{9,})\b/g)].map((m) => Number(m[1]))
+
+    // ① 显式标注 rpid=... / root=...：任何区段都认
+    const expRpid = /\brpid\s*[=:：]?\s*\*{0,2}(\d{9,})\*{0,2}\b/i.exec(line)
+    if (expRpid) {
+      const expRoot = /\broot\s*[=:：]?\s*\*{0,2}(\d{9,})\*{0,2}\b/i.exec(line)
+      rows.push({
+        bv: bv[0],
+        rpid: Number(expRpid[1]),
+        root: expRoot ? Number(expRoot[1]) : 0,
+        line: line.slice(0, 160),
+      })
+      continue
+    }
+
+    // ② 「看过的视频」表格行（没有显式 rpid=）不抓裸数字，避免把标题/UP里的 UID 或时间戳误当 rpid
+    if (section === 'watched') continue
+
+    // ③ Markdown 表格行：只看 BV 后面紧挨着的 rpid / root 列，不扫日期和评论正文列
+    if (line.startsWith('|')) {
+      const cells = line.split('|').map((s) => s.trim()).slice(1, -1)
+      const bvIdx = cells.findIndex((c) => /^BV[0-9A-Za-z]{10}$/.test(c))
+      if (bvIdx < 0) continue
+      // 跳过形如 `| 2026-10-22 | BV... | 标题 | UP | 状态 |` 的看过视频表（BV 不在首列且不在评论区段）
+      if (bvIdx > 0 && section !== 'comments') continue
+      const rpid = parseCellCommentId(cells[bvIdx + 1], false)
+      if (!rpid) continue
+      const root = parseCellCommentId(cells[bvIdx + 2], false)
+      rows.push({ bv: bv[0], rpid, root, line: line.slice(0, 160) })
+      continue
+    }
+
+    // ④ 非表格的自由行：先剔除显式 UID/mid/aid/oid/时间戳/URL/日期，再只认 10 位以上且不像时间戳的评论 ID
+    const cleaned = line
+      .replace(/https?:\/\/\S+/gi, ' ')
+      .replace(/\b(?:uid|mid|oid|aid|av|ts|time|timestamp|at)\s*[=:：]?\s*\d+\b/gi, ' ')
+      .replace(/\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?\b/g, ' ')
+    const nums = [...cleaned.matchAll(/\b(\d{10,})\b/g)]
+      .map((m) => m[1])
+      .filter((s) => !isTimestampLike(s))
+      .map(Number)
     if (!nums.length) continue
-    // 约定：第一个长数字 = rpid；如果后面还有第二个，且明显是另一个 id，就当 root（楼中楼）
     const rpid = nums[0]
-    const root = nums.length > 1 ? nums[1] : 0
-    rows.push({ bv: bv[0], rpid, root, line: line.trim().slice(0, 160) })
+    const root = nums.length > 1 && nums[1] !== rpid ? nums[1] : 0
+    rows.push({ bv: bv[0], rpid, root, line: line.slice(0, 160) })
   }
   return rows
 }
@@ -57,9 +124,9 @@ function headersFor(cred) {
   }
 }
 
-async function jget(url, headers) {
+async function jget(url, headers, timeoutMs = 15_000) {
   try {
-    const r = await fetch(url, { headers })
+    const r = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) })
     const t = await r.text()
     try { return JSON.parse(t) } catch { return { code: -999, message: 'not json' } }
   } catch (e) { return { code: -998, message: String(e?.message ?? e) } }
@@ -161,24 +228,27 @@ export async function verifyRecent(stateDir, { max = 6, log = () => {} } = {}) {
   return { checked, skipped, text }
 }
 
-/** 把复核结果追加到当天的报告末尾（报告可能还不存在 —— 那就别硬造一份） */
+/** 把复核结果追加或更新到当天报告的当前轮末尾（报告可能还不存在 —— 那就别硬造一份） */
 export function appendVerifyToReport(stateDir, text) {
   try {
     const f = join(stateDir, 'out', `${dayKey()}.md`)
     if (!existsSync(f)) return null
-    // ⭐ #135：一轮里复核可能被触发两次（收尾自动核 + 手动点），原来是无脑追加 ⇒ 那段出现两遍
-    let cur = readFileSync(f, 'utf8')
-    const marker = '## 评论复核'
-    const at = cur.indexOf(marker)
-    if (at >= 0) cur = cur.slice(0, at).replace(/\s*$/, '') + '\n'
-    writeFileSync(f, cur.replace(/\s*$/, '') + '\n' + text + '\n', 'utf8')
+    const trimmed = String(text || '').trim()
+    if (!trimmed) return null
+    const cur = readFileSync(f, 'utf8')
+    if (trimmed.startsWith('## 评论复核')) {
+      writeFileSync(f, upsertReportSection(cur, '## 评论复核', trimmed), 'utf8')
+    } else {
+      writeFileSync(f, cur.replace(/\s*$/, '') + '\n\n' + trimmed + '\n', 'utf8')
+    }
     return f
   } catch { return null }
 }
 
 // ── 单独跑：node lib/verify.mjs <stateDir>（方便手工验 / 也方便我测） ──
 if (process.argv[1] && /verify\.mjs$/.test(process.argv[1])) {
-  const dir = process.argv[2] || join(process.env.DSH_HOME || join(process.env.USERPROFILE || '.', '.dsh'), 'bili-duty')
+  const home = process.env.HOME || process.env.USERPROFILE || homedir() || '.'
+  const dir = process.argv[2] || join(process.env.DSH_HOME || join(home, '.dsh'), 'bili-duty')
   const r = await verifyRecent(dir, { log: (m) => console.log('  ' + m) })
   console.log(r.text)
 }

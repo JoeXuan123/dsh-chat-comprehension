@@ -234,3 +234,66 @@ export function seenDay(raw, now = new Date()) {
   return `${y}-${p(mo)}-${p(d)}`
 }
 
+const REPORT_FOOTER_MARKERS = ['## 投递', '## 评论复核']
+
+/**
+ * 在同日多轮报告末尾更新或追加宿主托管段落（`## 投递` / `## 评论复核`）。
+ *
+ * 只替换「当前这一轮」末尾的宿主段落，绝不误匹配并截断更早轮次的同类标题：
+ *   - 仅从文件末尾向前扫描连续的宿主段落（标题行 + 空行 / `- ` 列表行）；
+ *   - 若后面已有新一轮内容（如 `### BV...` 或正文），旧轮次的段落自然留在 prefix 中不被截断；
+ *   - 若当前轮已存在同 marker 段落，则就地替换该段并保留同轮另一段（例如更新 `## 评论复核` 时保留 `## 投递`）。
+ */
+export function upsertReportSection(cur, marker, block) {
+  const normalized = String(cur || '').replace(/\r\n/g, '\n')
+  const cleanBlock = String(block || '').replace(/\r\n/g, '\n').trim()
+  if (!cleanBlock) return normalized
+
+  const lines = normalized.split('\n')
+  let end = lines.length
+  while (end > 0 && lines[end - 1].trim() === '') end--
+
+  const sections = []
+  let cursor = end
+  while (cursor > 0) {
+    let i = cursor - 1
+    while (i >= 0 && lines[i].trim() === '') i--
+    if (i < 0) break
+    const blockEnd = i + 1
+    let j = i
+    while (j >= 0) {
+      const t = lines[j].trim()
+      if (t === '' || t.startsWith('- ')) { j--; continue }
+      break
+    }
+    if (j < 0) break
+    const headerLine = lines[j].trim()
+    const matched = REPORT_FOOTER_MARKERS.find(
+      (m) => headerLine === m || headerLine.startsWith(m + '（') || headerLine.startsWith(m + '(') || headerLine.startsWith(m + ' '),
+    )
+    if (!matched) break
+    sections.push({ marker: matched, start: j, end: blockEnd })
+    cursor = j
+    while (cursor > 0 && lines[cursor - 1].trim() === '') cursor--
+  }
+  sections.reverse()
+
+  const prefixLines = sections.length ? lines.slice(0, sections[0].start) : lines.slice(0, end)
+  while (prefixLines.length > 0 && prefixLines[prefixLines.length - 1].trim() === '') prefixLines.pop()
+
+  const rendered = sections.map((s) => ({
+    marker: s.marker,
+    text: lines.slice(s.start, s.end).join('\n').trim(),
+  }))
+
+  const idx = rendered.findIndex((s) => s.marker === marker)
+  if (idx >= 0) rendered[idx].text = cleanBlock
+  else rendered.push({ marker, text: cleanBlock })
+
+  const parts = []
+  if (prefixLines.length > 0) parts.push(prefixLines.join('\n'))
+  for (const s of rendered) parts.push(s.text)
+  return parts.join('\n\n') + '\n'
+}
+
+

@@ -30,7 +30,8 @@ def load():
     from bilibili_api import Credential
     if not os.path.exists(CRED_FILE):
         out({'ok': False, 'error': '还没扫码登录（bili_credential.json 不存在）'})
-    d = json.load(open(CRED_FILE, encoding='utf-8'))
+    with open(CRED_FILE, encoding='utf-8') as f:
+        d = json.load(f)
     return Credential(
         sessdata=d['sessdata'],
         bili_jct=d['bili_jct'],
@@ -49,23 +50,17 @@ async def folders():
 
 async def add(bvid, fid):
     from bilibili_api import video as ba_video
-    # ⭐ 必须在 add() 里也 import favorite_list —— 它只在 folders() 里 import 过一次，
-    #    而两个函数各自是独立作用域，所以下面两行用法会 NameError：
-    #    「自动收藏永远失败」的根因就是这个（issue #76）。
-    #    报错信息长得像"收藏接口坏了"，但实际是这个名字根本没绑定。
-    from bilibili_api import favorite_list
+    fid = int(fid)
+    if fid <= 0:
+        out({'ok': False, 'error': '无效的收藏夹 ID'})
     cred, _ = load()
     v = ba_video.Video(bvid=bvid, credential=cred)
-    info = await v.get_info()
-    aid = int(info['aid'])
-    # 保持原有行为：先取一次收藏夹信息（原代码就有，不要顺手删）
-    res = await favorite_list.FavoriteList(aid, credential=cred).get_info()
     try:
-        await favorite_list.FavoriteListResource(aid, type_=2, credential=cred).add(fid)
+        await v.set_favorite(add_media_ids=[fid])
     except Exception as error:  # noqa: BLE001
         msg = str(error)
         # 已经收藏过不算失败
-        if '已经' in msg or 'already' in msg.lower():
+        if '已经' in msg or 'already' in msg.lower() or '11201' in msg:
             out({'ok': True, 'already': True})
         out({'ok': False, 'error': msg[:200]})
     out({'ok': True})

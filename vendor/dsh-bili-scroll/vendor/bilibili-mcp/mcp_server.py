@@ -1070,7 +1070,7 @@ async def bili_favorite_lists(uid: int = 0) -> str:
     if uid == 0:
         # 从凭证获取自己的UID
         import json as _json
-        with open(CRED_FILE) as f:
+        with open(CRED_FILE, encoding="utf-8") as f:
             data = _json.load(f)
         uid = int(data.get("dedeuserid", 0))
 
@@ -1319,6 +1319,9 @@ def duty_report_append(text: str) -> str:
     Returns:
         写到了哪个文件
     """
+    _deny = _guard("duty_report_append")
+    if _deny:
+        return _deny
     body = str(text or "").replace("\r\n", "\n").strip()
     if not body:
         return "没写：内容是空的"
@@ -1345,6 +1348,9 @@ def duty_seen_append(bvid: str, title: str, up: str, status: str, date: str = ""
     Returns:
         写到了哪个文件
     """
+    _deny = _guard("duty_seen_append")
+    if _deny:
+        return _deny
     bv = str(bvid or "").strip()
     if not bv:
         return "没写：bvid 是空的"
@@ -1394,6 +1400,9 @@ def duty_digest_append(text: str) -> str:
     Returns:
         写到了哪个文件
     """
+    _deny = _guard("duty_digest_append")
+    if _deny:
+        return _deny
     body = str(text or "").replace("\r\n", "\n").strip()
     if not body:
         return "没写：内容是空的"

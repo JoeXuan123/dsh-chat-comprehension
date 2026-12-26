@@ -60,20 +60,51 @@ export function candidateRoots() {
   return out
 }
 
+/** 规范化 `@deepseek-ai/*` 包名，避免把 `@deepseek-ai/dsh-llm` 错拼成 `@deepseek-ai/@deepseek-ai/dsh-llm` */
+function normalizePackageName(name) {
+  const raw = String(name || '').trim()
+  if (raw.startsWith('@deepseek-ai/')) {
+    return { scope: '@deepseek-ai', subName: raw.slice('@deepseek-ai/'.length), fullSpec: raw }
+  }
+  if (raw.startsWith('@')) {
+    const slash = raw.indexOf('/')
+    return { scope: slash > 0 ? raw.slice(0, slash) : raw, subName: slash > 0 ? raw.slice(slash + 1) : '', fullSpec: raw }
+  }
+  return { scope: '@deepseek-ai', subName: raw, fullSpec: `@deepseek-ai/${raw}` }
+}
+
 /** 按包的 exports['.'] 找入口文件，返回 file:// URL */
-function entryUrlFor(root, name) {
+export function entryUrlFor(root, name) {
   try {
-    const dir = join(root, name)
-    const pkgFile = join(dir, 'package.json')
-    if (!existsSync(pkgFile)) return null
-    const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'))
-    const dot = pkg.exports?.['.']
-    const rel = typeof dot === 'string'
-      ? dot
-      : (dot?.import || dot?.default || pkg.module || pkg.main)
-    if (!rel) return null
-    const file = join(dir, String(rel).replace(/^\.\//, ''))
-    return existsSync(file) ? pathToFileURL(file).href : null
+    const { scope, subName, fullSpec } = normalizePackageName(name)
+    const cleanRoot = String(root || '').replace(/[\\/]+$/, '')
+    const isDeepseekScopeDir = /(?:^|[\\/])@deepseek-ai$/.test(cleanRoot)
+    const candidates = []
+    if (scope === '@deepseek-ai') {
+      if (isDeepseekScopeDir) {
+        candidates.push(join(cleanRoot, subName))
+      } else {
+        candidates.push(join(cleanRoot, fullSpec))
+        candidates.push(join(cleanRoot, subName))
+      }
+    } else if (isDeepseekScopeDir) {
+      candidates.push(join(dirname(cleanRoot), fullSpec))
+    } else {
+      candidates.push(join(cleanRoot, fullSpec))
+    }
+    for (const dir of candidates) {
+      const pkgFile = join(dir, 'package.json')
+      if (!existsSync(pkgFile)) continue
+      const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'))
+      const dot = pkg.exports?.['.']
+      const rel = typeof dot === 'string'
+        ? dot
+        : (dot?.import || dot?.default || pkg.module || pkg.main)
+      if (!rel) continue
+      const file = join(dir, String(rel).replace(/^\.\//, ''))
+      if (existsSync(file)) return pathToFileURL(file).href
+    }
+    return null
   } catch { return null }
 }
 
@@ -96,9 +127,14 @@ async function fromHostTree(name, log) {
 
 /** 从宿主树（或自己依赖）里取任意 `@deepseek-ai/*` 模块；拿不到返回 null。 */
 export async function loadHostModule(name) {
-  const fromHost = await fromHostTree(name, () => {})
+  const { fullSpec } = normalizePackageName(name)
+  const fromHost = await fromHostTree(fullSpec, () => {})
   if (fromHost) return fromHost
-  try { return await import(name) } catch { return null }
+  try { return await import(fullSpec) } catch { /* 下面再试原样 */ }
+  if (fullSpec !== name) {
+    try { return await import(name) } catch { return null }
+  }
+  return null
 }
 
 /** 兜底：这是**我们自己的等价实现**，只在拿不到宿主的 dsh-tools 时用 */

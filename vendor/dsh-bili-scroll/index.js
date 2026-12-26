@@ -23,14 +23,16 @@ const hostDeps = await loadHostDeps()
 const z = hostDeps.z
 const defineTool = hostDeps.defineTool
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { join, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { McpClient } from './lib/mcp.mjs'
 import { verifyRecent, appendVerifyToReport } from './lib/verify.mjs'
-import { WINDOWS, stateDirOf, readJson, writeJson, ensureHomeFiles, ensureCharter, charterPath, inWindow, dayKey, seenDay } from './lib/state.mjs'
+import { WINDOWS, stateDirOf, readJson, writeJson, ensureHomeFiles, ensureCharter, charterPath, inWindow, dayKey, seenDay, upsertReportSection } from './lib/state.mjs'
 import { diagnoseRound } from './lib/diagnose.mjs'
 import { loginStart, loginPoll, saveCredential, renderQrPng } from './lib/login.mjs'
 import { resolveUid } from './lib/uid.mjs'
@@ -496,14 +498,84 @@ function reportMeta() {
     } catch { return '' }
   }
 
-  /** QQ 绑定对话的记忆镜像（dsh-world 写的）；只取末尾一段，免得把整轮上下文撑爆。 */
+  /** 与 dsh-world `qqMirrorFileFor` 同口径：为每个 QQ 私聊/群计算独立记忆镜像文件名 */
+  const qqMirrorFileFor = (baseFile, peer) => {
+    if (!peer || peer === 'legacy') return baseFile
+    const base = String(baseFile).replace(/\.md$/i, '')
+    const parts = String(peer).split(':')
+    if (parts.length >= 4) {
+      const kind = parts[2].replace(/[^A-Za-z0-9]/g, '').toLowerCase() || 'peer'
+      const rawId = parts.slice(3).join(':')
+      const suffix = rawId.replace(/[^A-Za-z0-9]/g, '').slice(-8)
+        || createHash('sha256').update(String(peer)).digest('hex').slice(0, 8)
+      return `${base}-${kind}-${suffix}.md`
+    }
+    const suffix = String(peer).replace(/[^A-Za-z0-9]/g, '').slice(-8)
+      || createHash('sha256').update(String(peer)).digest('hex').slice(0, 8)
+    return `${base}-peer-${suffix}.md`
+  }
+
+  /**
+   * QQ 绑定对话的记忆镜像（dsh-world 写的）；只取末尾一段，免得把整轮上下文撑爆。
+   * 优先定位当前活跃 / 最新更新的 v2 私聊镜像（`qq-memory-c2c-<suffix>.md`），
+   * 其次扫 `agents/qq-memory-c2c-*.md` 按修改时间取最新，最后回退 legacy `qq-memory.md`。
+   */
   const memoryMirrorText = () => {
     if (!cfg.memoryExcerpt) return ''
     try {
-      const file = join(dshHomeDir(), 'agents', 'qq-memory.md')
-      const raw = readFileSync(file, 'utf8').trim()
-      if (raw === '') return ''
-      return raw.length > 8000 ? raw.slice(-8000) : raw
+      const siblingAgents = join(dirname(stateDir), 'agents')
+      const agentsDir = existsSync(siblingAgents) ? siblingAgents : join(dshHomeDir(), 'agents')
+      const mainMirror = join(agentsDir, 'qq-memory.md')
+      const readTrimmed = (file) => {
+        try {
+          const raw = readFileSync(file, 'utf8').trim()
+          return raw ? (raw.length > 8000 ? raw.slice(-8000) : raw) : ''
+        } catch { return '' }
+      }
+
+      // ① 优先读 qq-memory.json 中活跃/最新的 c2c 私聊镜像
+      const mem = readJson(join(agentsDir, 'qq-memory.json'), null)
+      if (mem && mem.peers && typeof mem.peers === 'object') {
+        const candidates = []
+        for (const [peerKey, row] of Object.entries(mem.peers)) {
+          if (!row || typeof row !== 'object') continue
+          const parts = String(peerKey).split(':')
+          const kind = parts.length >= 4 ? parts[2].replace(/[^A-Za-z0-9]/g, '').toLowerCase() : ''
+          if (kind !== 'c2c') continue
+          const file = qqMirrorFileFor(mainMirror, peerKey)
+          if (!existsSync(file)) continue
+          let mtimeMs = 0
+          try { mtimeMs = statSync(file).mtimeMs || 0 } catch { /* ignore */ }
+          const updatedMs = row.updatedAt ? (Date.parse(String(row.updatedAt)) || 0) : 0
+          const active = typeof row.current === 'string' && row.current.trim() !== ''
+          candidates.push({ file, active, ts: Math.max(mtimeMs, updatedMs) })
+        }
+        candidates.sort((a, b) => (Number(b.active) - Number(a.active)) || (b.ts - a.ts))
+        for (const cand of candidates) {
+          const text = readTrimmed(cand.file)
+          if (text) return text
+        }
+      }
+
+      // ② 兜底扫描 agents/ 下最新的 qq-memory-c2c-*.md
+      try {
+        const files = readdirSync(agentsDir)
+          .filter((name) => /^qq-memory-c2c-.+\.md$/i.test(name))
+          .map((name) => {
+            const file = join(agentsDir, name)
+            let mtimeMs = 0
+            try { mtimeMs = statSync(file).mtimeMs || 0 } catch { /* ignore */ }
+            return { file, mtimeMs }
+          })
+          .sort((a, b) => b.mtimeMs - a.mtimeMs)
+        for (const item of files) {
+          const text = readTrimmed(item.file)
+          if (text) return text
+        }
+      } catch { /* 目录不存在或不可读 */ }
+
+      // ③ 回退 v1 legacy 镜像 qq-memory.md
+      return readTrimmed(mainMirror)
     } catch { return '' }
   }
 
@@ -866,6 +938,21 @@ function reportMeta() {
     },
   })
 
+  // ⭐ 私信投递与公开评论的统一有效模式判据：
+  //    当 dmMode==='only' 但没有可用收件人 UID 时，实际降级为 'off'，
+  //    工具白名单（mcpWhitelist）、宿主工具（bili_reply）与系统提示词（promptFor）必须共用同一判据。
+  let dmUidCache = 0
+  const resolveDeliveryMode = () => {
+    const rawMode = String(cfg.dmMode || 'off').trim() || 'off'
+    const dmUidEff = Number(cfg.dmUid) || dmUidCache || 0
+    const dmDegraded = rawMode === 'only' && !(dmUidEff > 0)
+    const dmModeEff = dmDegraded ? 'off' : rawMode
+    const commentOn = Boolean(cfg.autoComment && cfg.mentionName && dmModeEff !== 'only')
+    const replyOn = Boolean(cfg.replyToComments && dmModeEff !== 'only')
+    const dmOn = Boolean(dmModeEff !== 'off' && dmUidEff > 0)
+    return { rawMode, dmUidEff, dmDegraded, dmModeEff, commentOn, replyOn, dmOn }
+  }
+
   tool({
     name: 'bili_reply',
     description: '在视频下发评论（或回复某条评论）。这就是"@ 本人"那一下：短、干净、纯文本 @ 写在正文里。\n'
@@ -878,13 +965,15 @@ function reportMeta() {
       force: { type: 'boolean', description: '本人当场让你发的，传 true 越过"自动评论关着"的闸' },
     },
     async execute(args) {
-      // dmMode==='only' 时本轮根本不该发公开评论 —— 在工具层也一并挡掉（除非当场 force）
-      const commentOn = Boolean(cfg.autoComment && cfg.mentionName && cfg.dmMode !== 'only')
-      if (!commentOn && !args.force) {
+      refreshCfg()
+      // dmModeEff==='only' 时本轮根本不该发公开评论 —— 在工具层也一并挡掉（除非当场 force）
+      const { dmModeEff, commentOn, replyOn } = resolveDeliveryMode()
+      const allowReply = Boolean(args.rpid) && replyOn
+      if (!commentOn && !allowReply && !args.force) {
         return {
           ok: false,
           blocked: true,
-          hint: cfg.dmMode === 'only'
+          hint: dmModeEff === 'only'
             ? '现在是「只私信」模式（dmMode=only）—— 规定不发公开评论，改成用 bili_send_message 私信。确实要发时传 force: true。'
             : '要发评论得同时满足两条：设置里开着「自动评论并 @ 你」、并且填了「要 @ 谁」。或者本人当场让你发时传 force: true。',
         }
@@ -998,12 +1087,13 @@ function reportMeta() {
   /* ─────────────── 跑一轮（跟老方案同一条路：dsh --profile headless <prompt>） ─────────────── */
 
   const dutyStateFile = join(stateDir, 'state.json')
-  const bumpState = (patch) => {
+  const bumpState = (patch, now = nowAt()) => {
     const st = readJson(dutyStateFile, {})
-    const today = dayKey()
-    if (st.day !== today) { st.day = today; st.count = 0; st.picked = 0; st.windows = {} }
-    writeJson(dutyStateFile, { ...st, ...patch })
-    return st
+    const today = dayKey(now)
+    if (st.day !== today) { st.day = today; st.count = 0; st.picked = 0; st.windows = {}; st.times = {} }
+    const next = { ...st, ...patch }
+    writeJson(dutyStateFile, next)
+    return next
   }
 
   /* ⭐ 「定量刷」承诺的是**每天挑几条**（2026-10-16 审查修 H1：原来 st.count 从没自增过，
@@ -1103,11 +1193,10 @@ function reportMeta() {
           upgrading = false
           return
         }
-        let cmd = dsh.command || 'dsh'
-            let args = [...(dsh.args || []), 'plugin', '--profile', profileArg, 'add', spec]
-        if (dsh.shell) { args = ['/c', cmd, ...args]; cmd = 'cmd.exe' }
+        const cmd = dsh.command || 'dsh'
+        const args = [...(dsh.args || []), 'plugin', '--profile', profileArg, 'add', spec]
         appendInstall('$ ' + cmd + ' ' + args.join(' ') + '\n')
-        const code = await spawnTo(cmd, args, { sink: appendInstall })
+        const code = await spawnTo(cmd, args, { sink: appendInstall, shell: Boolean(dsh.shell) })
         if (code === 0) appendInstall('=== 升级完成 —— 重启一次 dsh 才生效 ===\n')
         else appendInstall('=== 升级没成功（exit ' + code + '）。可以自己手动跑一次：dsh plugin --profile ' + profileArg + ' add dsh-bili-scroll ===\n')
       } catch (e) { appendInstall('升级崩了：' + (e?.stack ?? e) + '\n') } finally { upgrading = false }
@@ -1212,6 +1301,22 @@ function reportMeta() {
     dshCliCache = { v, at: now }
     return v
   }
+  /** Windows 上尝试把 npm 生成的 .cmd/.bat shim 还原到真正的 JS 入口，避免走 cmd.exe 也避免新 Node 报 EINVAL */
+  const resolveCmdShimJs = (cmdFile) => {
+    try {
+      const dir = dirname(cmdFile)
+      const direct = join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+      if (existsSync(direct)) return direct
+      const raw = readFileSync(cmdFile, 'utf8')
+      const m = raw.match(/["']?%dp0%[\\/]([^"'\r\n]+?\.(?:c|m)?js)["']?/i)
+      if (m) {
+        const candidate = join(dir, m[1].replace(/\\/g, '/'))
+        if (existsSync(candidate)) return candidate
+      }
+    } catch { /* 解析不到则退回 win32 shell */ }
+    return ''
+  }
+
   const resolveDsh = () => {
     const cli = dshCliCached()
     if (cli) {
@@ -1220,21 +1325,33 @@ function reportMeta() {
         autoDshLogged = cli
         log(`自动找到 dsh：${cli}（不用手填 dshBin 了）`)
       }
-      return { command: process.execPath, args: [cli], shell: false }
+      if (/\.(c|m)?js$/i.test(cli)) {
+        return { command: process.execPath, args: [cli], shell: false }
+      }
+      if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(cli)) {
+        const unwrapped = resolveCmdShimJs(cli)
+        if (unwrapped) return { command: process.execPath, args: [unwrapped], shell: false }
+        return { command: cli, args: [], shell: true }
+      }
+      return { command: cli, args: [], shell: false }
     }
     // ⚠️ 走到这儿就是真找不到 —— 一定要出声（静默失败比报错更坏）
-    // ⭐ 2026-10-19（一位桌面版用户的 duty.log）：以前这里**照样返回 `dsh`** ⇒ 那一轮必然 spawn 失败、
-    //    只留一句 exit 1 和 `'dsh' 不是内部或外部命令` 的乱码 ⇒ 用户完全不知道该怎么办 ✗
-    // ⭐ 但也不能一味"判死"：有些人的 PATH 里确实有 dsh（例如手动配过 PATH 的 npm 全局）
-    //    ⇒ 保留**最后一招**：用 PATH 里那个试一次（日志说明白），失败时报告里也会写清原因 ✓
     const hint = '已经把常见位置和应用目录都翻过一遍了。可以手动把「dsh 路径」填成 <应用目录>/…/@deepseek-ai/dsh/lib/bin.js，或改用 npm 装的 dsh'
     if (!hasDshOnPath()) {
       log('⚠️ 找不到 dsh（常见位置、应用目录、PATH 里都没有）⇒ ' + hint)
       return { missing: true, hint }
     }
-    // ⭐ 安全加固：在 PATH 里解析成绝对路径再用（shell:false）—— 绝不 shell:true 拼字符串 ✗
-    const onPath = findOnPath(process.platform === 'win32' ? ['dsh.cmd', 'dsh.exe', 'dsh.bat', 'dsh'] : ['dsh'])
+    const onPath = findOnPath(process.platform === 'win32' ? ['dsh.exe', 'dsh.cmd', 'dsh.bat', 'dsh'] : ['dsh'])
     if (onPath) {
+      if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(onPath)) {
+        const unwrapped = resolveCmdShimJs(onPath)
+        if (unwrapped) {
+          log('⚠️ 没在常见位置找到 dsh，从 PATH 的 shim 解析到 JS 入口（不经 shell）：' + unwrapped)
+          return { command: process.execPath, args: [unwrapped], shell: false, fallback: true, hint }
+        }
+        log('⚠️ 没在常见位置找到 dsh，改用 PATH 里的 Windows 批处理（需经 shell 以避免 EINVAL）：' + onPath)
+        return { command: onPath, args: [], shell: true, fallback: true, hint }
+      }
       log('⚠️ 没在常见位置找到 dsh，改用 PATH 里那份（绝对路径、不经 shell）：' + onPath)
       return { command: onPath, args: [], shell: false, fallback: true, hint }
     }
@@ -1244,7 +1361,6 @@ function reportMeta() {
 
   // ⭐ 私信默认化（2026-10-21）：用户常常只填了「@ 谁」的昵称、没填 UID
   //    ⇒ 我们按昵称替他查一次 mid 并缓存；**查不到就降级回只发评论**（绝不能"默认私信"却一条都送不出去 ✗）
-  let dmUidCache = 0
   async function warmDmUid() {
     if (Number(cfg.dmUid) > 0) return Number(cfg.dmUid)
     if (cfg.dmMode === 'off') return 0
@@ -1322,22 +1438,17 @@ function reportMeta() {
     const already = countPickedToday()
     const left = Math.max(0, quota - already)
     // ⭐ 投递方式（2026-10-17 加）：dmMode = off（只评论）· only（只私信）· both（都发）
-    //    commentOn 是"这一轮到底能不能发公开评论"的唯一判据（工具层的闸用的是同一套逻辑）
-    const dmUidEff = Number(cfg.dmUid) || dmUidCache
-    const dmDegraded = cfg.dmMode === 'only' && !(dmUidEff > 0)
-      const dmModeEff = dmDegraded ? 'off' : cfg.dmMode
-      // ⭐ #137：能不能发评论要看 autoComment —— 评论关着时「降级成只发评论」是假的
-      const commentOn = Boolean(cfg.autoComment && cfg.mentionName && dmModeEff !== 'only')
-      if (dmDegraded) {
-        const note = commentOn
-          ? '⚠️ 只剩评论可发：没填收件人 UID / 「@ 谁」，或查不到 ⇒ 这一轮只发评论'
-          : '⛔ 这一轮什么都不会发出去：选的是「只私信」但没有收件人，评论又是关的 ⇒ 只会写报告'
-        log(note)
-        roundNotes.push(note)
-      } else if (cfg.dmMode === 'only') {
-        roundNotes.push('投递：只私信（已找到收件人）')
-      }
-    const dmOn = Boolean(dmModeEff !== "off" && dmUidEff > 0)
+    //    与工具白名单 / bili_reply 工具共用 resolveDeliveryMode()，确保降级口径完全一致
+    const { dmUidEff, dmDegraded, dmModeEff, commentOn, replyOn, dmOn } = resolveDeliveryMode()
+    if (dmDegraded) {
+      const note = (commentOn || replyOn)
+        ? '⚠️ 只剩评论可发：没填收件人 UID / 「@ 谁」，或查不到 ⇒ 这一轮只发评论'
+        : '⛔ 这一轮什么都不会发出去：选的是「只私信」但没有收件人，评论又是关的 ⇒ 只会写报告'
+      log(note)
+      roundNotes.push(note)
+    } else if (dmModeEff === 'only') {
+      roundNotes.push('投递：只私信（已找到收件人）')
+    }
     return `你是这个账号的 B站 值班助手。语气、称呼、性格按使用者的人设；下面只讲任务与格式。`
       + `下面是使用者的设定（如果有）—— **按它来**，别用你默认那套人格。`
       + ownerDoc
@@ -1413,11 +1524,9 @@ function reportMeta() {
           + `⚠️ 私信里**不要**自报身份或复述设定；就用使用者的人设自然说话；⚠️ 发完把"已私信"记进报告（**报告里**可以写口径）。`
           + (cfg.dmMode === 'both' ? `⚠️ 现在是 **both**：公开评论照发（走下面那一整套规矩），私信按「一条视频一条」发。` : '')
         : '')
-      // ⭐⭐ 2026-10-25 修：dmMode=only 时白名单**不给** bili_reply（2.0.4 的安全设计），
-      //    但提示词以前照样说"回复评论：开着" ⇒ 那一轮拿着"要回评论"的指令却没有工具，
-      //    又会老实地记一行"工具集里没有 bili_reply"（2026-10-25 真机实测遇到）。
-      //    ⇒ 只私信模式下，明确告诉它"评论与回复这一轮都不做"，别自相矛盾。
-      + (String(cfg.dmMode || '').trim() === 'only'
+      // ⭐⭐ 2026-10-25 修：使用有效模式 dmModeEff（与 mcpWhitelist 同一口径），
+      //    dmMode==='only' 无 dmUid 降级时不再一边让模型公开评论一边又说"只私信无评论工具"
+      + (dmModeEff === 'only'
         ? `回复评论：**这一轮不做** —— 当前是「只私信」模式（不往任何评论区写字），所以**没有评论工具**；有人回复你，也**一个字都不要回**，只在报告里记一行就行。`
         : cfg.replyToComments
           ? `回复评论：开着 —— 只回「直接回复到你那条评论下面的人」，回完记进报告；找不到你那条评论就跳过，别硬找。`
@@ -1455,14 +1564,14 @@ function reportMeta() {
     // ⭐ 2026-10-25：转写改成 job 模型（start / result）—— 慢活不该占住一次工具调用；
     //    老的 bili_transcribe 还留着（仍能用，但它会等到跑完，别在一轮里连用两条）
     if (cfg.asrInstalled !== false) list.push('bili_transcribe', 'bili_transcribe_start', 'bili_transcribe_result')
-    // ⭐⭐ 2.0.4（第三方体检第 3 条）：**"只发私信"时评论通道必须硬关** —— 以前只看 autoComment，
-    //    用户以前开过自动评论、后来切到"只私信"，那个 true 还在 config 里 ⇒ 评论工具照样下发 ✗
-    const dmOnly = String(cfg.dmMode || '').trim() === 'only'
-    if (!dmOnly && (cfg.autoComment || cfg.replyToComments)) list.push('bili_reply')
-    // ⭐ 2026-10-19（issue #25 / #16 的实证，做法参考社区 PR #37）：私信开着却忘了给 bili_send_message ⇒
-    //   模型手里压根没有这只工具 ⇒ 表现成"开关也开了、这一轮也跑了，但从来没发出去过" ✗
-    //   ⇒ dmMode 不是 off、且填了收件人 UID 才放进去（关着就不给，白名单别松）
-  if (String(cfg.dmMode || 'off') !== 'off' || cfg.dmWatch) list.push('bili_send_message')   // 2026-10-21：UID 可能靠昵称查，别再拿 dmUid>0 当条件
+    // ⭐⭐ 2.0.4（第三方体检第 3 条）：**"只发私信"时评论通道必须硬关** ——
+    //    但必须按 resolveDeliveryMode() 的有效模式判断：dmMode==='only' 且无 dmUid 降级时，
+    //    工具列表与系统提示词保持一致。
+    const { dmModeEff, commentOn, replyOn, dmOn } = resolveDeliveryMode()
+    const dmOnly = dmModeEff === 'only'
+    if (!dmOnly && (commentOn || replyOn)) list.push('bili_reply')
+    // ⭐ 私信开着或私信监听开着时开放 bili_send_message
+    if (dmOn || dmModeEff !== 'off' || cfg.dmWatch) list.push('bili_send_message')
     return list
   }
 
@@ -1471,15 +1580,17 @@ function reportMeta() {
   //    · 组成 = dsh-base + dsh-headless + 我们那层 cordis.patch.yml（关掉 fs / shell / web / subagent / skill…）
   //    · 铺不上就明确退回 headless，并在日志里说清"这一轮不是最小权限"（失败要出声）
   let dutyProfileState = 'unknown'   // ok / missing / failed
+  let dutyProfileWarn = ''
   const dutyProfileDir = join(dirname(stateDir), 'profiles', 'bili-duty')
   const ensureDutyProfile = () => {
     try {
       const src = join(pluginDir, 'profile-template', 'bili-duty')
-      if (!existsSync(src)) { dutyProfileState = 'missing'; return false }
+      if (!existsSync(src)) { dutyProfileState = 'missing'; dutyProfileWarn = ''; return false }
       mkdirSync(dirname(dutyProfileDir), { recursive: true })
       // 每次启动都覆盖（模板很小；这是安全边界，用户改它也会被覆盖）
       cpSync(src, dutyProfileDir, { recursive: true, force: true })
       dutyProfileState = existsSync(join(dutyProfileDir, 'cordis.patch.yml')) ? 'ok' : 'failed'
+      dutyProfileWarn = ''
       return dutyProfileState === 'ok'
     } catch (e) {
         dutyProfileState = 'failed'
@@ -1489,7 +1600,7 @@ function reportMeta() {
         log('   目标目录：' + dutyProfileDir)
         log('   常见原因：杀软或 OneDrive 正在占用、盘符长路径、目标被别的进程锁住')
         log('   ⚠️ 这一轮只能用 headless（权限更大：能看到文件系统）—— 修好后重启 dsh 就回到最小权限')
-        roundNotes.push('⚠️ 最小权限 profile 没铺上，这一轮退回了 headless（权限更大）：' + why)
+        dutyProfileWarn = '⚠️ 最小权限 profile 没铺上，这一轮退回了 headless（权限更大）：' + why
         return false
     }
   }
@@ -1622,17 +1733,16 @@ function reportMeta() {
    * ⚠️ 措辞守则：看不到写「**没查到**」，**绝不写"没发出去"**（翻页/热度排序都会漏）。
    */
   let verifying = false
-    // ⭐ #137：这一轮"投递层面"的实情，收尾写进报告（免得以为发了、晚上才发现没收到）
-    const roundNotes = []
+  // ⭐ #137：这一轮"投递层面"的实情，每轮开始时清空并在起跑时快照，避免跨轮泄漏与内存累积
+  const roundNotes = []
   const runVerify = async (why = 'manual') => {
     if (verifying) return { ok: false, error: '上一次复核还没跑完，等它完事' }
     verifying = true
     try {
       log(`评论复核开始（${why}）`)
       const r = await verifyRecent(stateDir, { log })
-      const f = appendVerifyToReport(stateDir, r.text)
-      // ⭐ 2026-10-19：没有可核的记录时**别往 duty.log 里刷**（用户截图里看到同一句连了 4 行，
-      //    那是每轮 90 秒后自动核一次 + 手动点，读起来像在报错 ✗）⇒ 只在有活干的时候记日志 ✓
+      const f = r.checked.length ? appendVerifyToReport(stateDir, r.text) : null
+      // ⭐ 2026-10-19：没有可核的记录时**别往 duty.log 里刷**
       if (r.checked.length) log(`评论复核结束（${why}）：查了 ${r.checked.length} 条${f ? `，已写进 ${f}` : ''}`)
       else log(`评论复核结束（${why}）：没有可核的记录（不算错）`)
       return { ok: true, why, checked: r.checked, skipped: r.skipped, text: r.text, report: f || '' }
@@ -1652,19 +1762,20 @@ function reportMeta() {
    *   写进报告顶部；认不出来就走原来的兜底文案（行为跟以前一样）。
    * ⚠️ 只在"报告本来该有却没有"时补（`reportLevel: off` 不补），不覆盖已有报告。
    */
-    const writeRoundNotesToReport = () => {
-      try {
-        if (!roundNotes.length) return
-        if (String(cfg.reportLevel || 'full') === 'off') return
-        const f = join(outDir, `${dayKey()}.md`)
-        const block = '## 投递\n\n' + roundNotes.map((n) => '- ' + n).join('\n') + '\n'
-        if (!existsSync(f)) { writeFileSync(f, `# 刷B站 · ${dayKey()}\n\n` + block, 'utf8'); return }
-        let cur = readFileSync(f, 'utf8')
-        const at = cur.indexOf('## 投递')
-        if (at >= 0) cur = cur.slice(0, at).replace(/\s*$/, '') + '\n'
-        writeFileSync(f, cur.replace(/\s*$/, '') + '\n' + block, 'utf8')
-      } catch { /* 宁可没这段，也不能让这一轮挂掉 */ }
-    }
+  const writeRoundNotesToReport = (notes = roundNotes) => {
+    try {
+      const items = Array.isArray(notes)
+        ? notes.map((n) => String(n || '').replace(/\r?\n/g, ' ').trim()).filter(Boolean)
+        : []
+      if (!items.length) return
+      if (String(cfg.reportLevel || 'full') === 'off') return
+      const f = join(outDir, `${dayKey()}.md`)
+      const block = '## 投递\n\n' + items.map((n) => '- ' + n).join('\n')
+      if (!existsSync(f)) { writeFileSync(f, `# 刷B站 · ${dayKey()}\n\n` + block + '\n', 'utf8'); return }
+      const cur = readFileSync(f, 'utf8')
+      writeFileSync(f, upsertReportSection(cur, '## 投递', block), 'utf8')
+    } catch { /* 宁可没这段，也不能让这一轮挂掉 */ }
+  }
 
   const stubReportIfMissing = (code) => {
     try {
@@ -1755,6 +1866,7 @@ function reportMeta() {
   let dutyChild = null
   let dutyStartedAt = 0
   const runDuty = (why = 'window') => {
+   let lockHeld = false
    try {
       if (dutyChild) {
         const alive = dutyChild.exitCode === null && !dutyChild.killed
@@ -1775,15 +1887,15 @@ function reportMeta() {
     }
     // ⭐ 跨宿主运行锁：拿到才跑（写不了锁时照常跑，函数内部已经 fail-open）
     if (!acquireRunLock(why)) return { started: false, why, busy: true, error: '另一个宿主正在跑这一轮' }
+    lockHeld = true
+    // ⭐ 每轮开始前重置 roundNotes，并按本轮独立快照，防止跨轮累积泄漏
+    roundNotes.length = 0
+    if (dutyProfileWarn && effectiveProfile() === 'headless') roundNotes.push(dutyProfileWarn)
     const overlay = ensureOverlay()
-      const args = [...dsh.args, '--profile', effectiveProfile()]
+    const args = [...dsh.args, '--profile', effectiveProfile()]
     if (overlay) args.push('--patch', overlay)
     args.push(promptFor(focusBlockFor(focusCache.list) + topicFocusBlock()))
-    // ⭐ 这一轮的工作目录 = 使用者（或别的用户）的**工作区** —— 只有这样它的 `AGENTS.md` 才会自动加载。
-    // ⭐ 工作目录 = **插件家**：那一轮**被沙箱关着**，只写得了自己工作目录里的东西 ✗
-    //    （2026-10-14 教训：为了让它读工作区里的 AGENTS.md 把 cwd 改成工作区 ⇒
-    //      它写不了家目录里的 out/ 报告、整轮卡在"我是被沙箱关着的"上面打转 ✗；
-    //      现在改成"设定由插件读进来、内联进提示词" ✓，cwd 回到插件家 ✓）
+    const notesForRound = roundNotes.splice(0)
     const cwd = stateDir
     log(`刷B站开跑（${why}）：${dsh.command} ${args.slice(0, 3).join(' ')} …  cwd=${cwd}`)
     const child = spawn(dsh.command, args, {
@@ -1791,19 +1903,8 @@ function reportMeta() {
       shell: dsh.shell,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      // ⭐ PYTHONUTF8 / PYTHONIOENCODING：Windows 上 Python 默认按 GBK 编解码，
-      //    中文 / emoji 打进管道会炸（用户反馈过 UnicodeDecodeError），一律按 UTF-8 来
-      // ⭐ ELECTRON_RUN_AS_NODE：**桌面版（Electron）里 spawn 出去的 node 必须带这个**，
-      //    否则它当成"再开一个 Electron 应用"、什么都不干就以 0 退出（issue #5：0.17 秒、code 0、什么都没做）
       env: uvEnv({ BILI_DUTY_HOME: stateDir, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }),
     })
-    // ⚠️ 2026-10-16 issue #1（用户 `miaoxingyunduo` 贴了崩溃日志）：`duty.log` 被别的进程占着时
-    //    (`EBUSY`) `appendFileSync` 会抛异常 —— 而这里是 **stream 的 data 回调**，没人接
-    //    ⇒ **未捕获异常 ⇒ 整个 DSH 宿主被杀**（所有会话一起没）。跟 10-14 定时器那次是同一类 ✗
-    //    ⇒ ⭐ 规矩：**插件里任何写日志/写文件的地方都包好 try/catch**，再错也只该"这一轮没跑成" ✓
-    // ⚠️ 2026-10-19 用户贴来的 duty.log 里有 `'dsh' 不是内部或外部命令` 的乱码 ✗ ——
-    //    cmd.exe 自己吐的错误信息是 **GBK**，我们按 UTF-8 写进日志就成了方块 ⇒ 用户看不懂
-    //    ⇒ 先按 UTF-8 解；出现替换符（\uFFFD）就回退 GBK ✓
     const toText = (buf) => {
       try {
         const b = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf))
@@ -1821,7 +1922,7 @@ function reportMeta() {
       releaseRunLock()            // ⭐ 这一轮结束了，把锁放开（删不掉也没事，10 分钟自动过期）
       log(`刷B站结束（${why}，code=${code}）`)
       stubReportIfMissing(code)   // ⭐ 没写报告就补一份占位 —— 别让使用者什么都看不到
-      try { writeRoundNotesToReport() } catch { /* 写不进去也不能炸 */ }
+      try { writeRoundNotesToReport(notesForRound) } catch { /* 写不进去也不能炸 */ }
     // ⭐ 2026-10-20：这一轮跑成了、并且使用者选了收藏夹 ⇒ 把挑中的存进去（后台做，别拖住收尾）
     if (code === 0 && Number(cfg.favFolderId) > 0) {
       favToday('auto').catch((error) => log('自动收藏出错（已兜住）：' + String(error?.message ?? error)))
@@ -1834,20 +1935,22 @@ function reportMeta() {
         const picked = countPickedToday()   // 报告是事实来源、state 只是兜底（跟闸门同一个算法）
         if (picked > prev) { bumpState({ picked }); log(`今天挑到 ${picked} 条（上限 ${Number(cfg.perDay) || 0} 条）`) }
       } catch (e) { log(`数挑了几条时出错（不影响这一轮）：${e?.message ?? e}`) }
-      // ⭐ 发完评论之后**过一会儿再核一次**（2026-10-16 加的「评论发出后复核」）：
-      //    接口回"发送成功"≠ 公开可见（新号/风控会进审核）；而"不公开"时连 @ 通知都不会推 ⇒
-      //    插件会以为发了、下一轮不再发 ⇒ 一条都没到人。等 90 秒再查，避免把"还在审核"误判成"没发出去"。
       const verifyTimer = setTimeout(() => { Promise.resolve(runVerify('round')).catch((e) => log('复核异常：' + (e?.message ?? e))) }, 90_000)
       verifyTimer.unref?.()   // 别为了一次复核把宿主进程的退出拖住 90 秒
     })
-    child.on('close', () => { if (dutyChild === child) dutyChild = null })
     dutyChild = child
     dutyStartedAt = Date.now()
-    child.on('error', (e) => { releaseRunLock(); log(`刷B站起不来：${e?.message ?? e}`) })
+    child.on('error', (e) => {
+      releaseRunLock()
+      if (dutyChild === child) dutyChild = null
+      log(`刷B站起不来：${e?.message ?? e}`)
+    })
     // ⭐ 起不来/被杀掉也要把锁放开，否则之后每一轮都会被判成'上一轮还没结束' ✗
     child.on('close', () => { if (dutyChild === child) dutyChild = null })
     return { started: true, why, profile: effectiveProfile(), cwd, log: logFile }
    } catch (e) {
+    roundNotes.length = 0
+    if (lockHeld) releaseRunLock()
     log(`刷B站开跑失败（${why}）：${e?.stack ?? e}`)
     return { started: false, why, error: String(e?.message ?? e) }
    }
@@ -1867,6 +1970,8 @@ function reportMeta() {
       const now = nowAt()
       const st = readJson(dutyStateFile, {})
       const today = dayKey(now)
+      const curWindows = st.day === today && st.windows && typeof st.windows === 'object' ? st.windows : {}
+      const curTimes = st.day === today && st.times && typeof st.times === 'object' ? st.times : {}
       // ⭐ 闸门看的是「今天已经**挑到几条**」（从今天的报告里数出来），不是「跑了几轮」
       if (countPickedToday(now) >= Number(cfg.perDay || 0)) return
       // ⭐ 「不写日报」那档没有报告可数 ⇒ 数不出条数就保守一点：一天只跑一轮
@@ -1876,9 +1981,11 @@ function reportMeta() {
           if (!cfg[k]) continue
           if (!inWindow(now, WINDOWS[k])) continue
           const key = `${today}:${k}`
-          if (st.windows?.[key]) continue
-          bumpState({ windows: { ...(st.windows || {}), [key]: true }, count: roundsToday(now) + 1, lastRunAt: now.toISOString(), lastWhy: k })
-          runDuty(`window:${k}`)
+          if (curWindows[key]) continue
+          const res = runDuty(`window:${k}`)
+          if (res && res.started) {
+            bumpState({ windows: { ...curWindows, [key]: true }, count: roundsToday(now) + 1, lastRunAt: now.toISOString(), lastWhy: k }, now)
+          }
           return
         }
       }
@@ -1890,9 +1997,11 @@ function reportMeta() {
         const delta = now.getTime() - scheduled.getTime()
         if (delta < 0 || delta > 5 * 60_000) continue
         const key = `${today}:${t}`
-        if (st.times?.[key]) continue
-        bumpState({ times: { ...(st.times || {}), [key]: true }, count: roundsToday(now) + 1, lastRunAt: now.toISOString(), lastWhy: 'time:' + t })
-        runDuty('time:' + t)
+        if (curTimes[key]) continue
+        const res = runDuty('time:' + t)
+        if (res && res.started) {
+          bumpState({ times: { ...curTimes, [key]: true }, count: roundsToday(now) + 1, lastRunAt: now.toISOString(), lastWhy: 'time:' + t }, now)
+        }
         return
       }
     } catch (e) {
@@ -1922,12 +2031,10 @@ function reportMeta() {
   const dmQuotaFile = join(stateDir, 'dm-quota.json')
   const readJsonFile = (f, dflt) => { try { return JSON.parse(readFileSync(f, 'utf8')) } catch { return dflt } }
   const writeJsonFile = (f, obj) => { try { writeFileSync(f, JSON.stringify(obj, null, 2), 'utf8') } catch { /* 写不进去就下次再说 */ } }
-  // ⭐ 2026-10-23（经主人拍板，回退我先前那版"加一个新字段"的做法）：
-  //    **「@ 谁 / 私信给谁」那个框就是"我"** —— 它的本意就是"让它 @ 我"。
-  //    判据按这个顺序：显式 UID → 那个框填的 UID → 那个昵称解析出来的 UID → 登录账号自己。
-  //    ⚠️ 用户如果**自己**把那个框填成别人又开了私信，那是他的配置选择（不是我们要兜的系统洞）；
-  //       我们能做的是**把"它认谁当主人"显示出来**，填错当场看得见 ✓
+  // 判据按这个顺序：显式 dmOwnerUid → dmUid → 缓存昵称 UID → 登录账号自己。
   const dmOwnerUid = () => {
+    const explicitOwner = Number(cfg.dmOwnerUid) || 0
+    if (explicitOwner > 0) return explicitOwner
     const direct = Number(cfg.dmUid) || dmUidCache
     if (direct > 0) return direct
     try {
@@ -1952,7 +2059,7 @@ function reportMeta() {
         const cache = JSON.parse(readFileSync(join(stateDir, 'uid-cache.json'), 'utf8')) || {}
         for (const [k, v] of Object.entries(cache)) if (Number(v) === uid) { name = k; break }
       } catch { /* 没缓存就只显示 uid */ }
-      if (!name && String(cfg.mentionName || '').trim() && Number(cfg.dmUid) === uid) name = String(cfg.mentionName).trim()
+      if (!name && String(cfg.mentionName || '').trim() && Number(cfg.dmUid) === uid && !(Number(cfg.dmOwnerUid) > 0 && Number(cfg.dmOwnerUid) !== uid)) name = String(cfg.mentionName).trim()
       const own = Number(((() => { try { return dmCred(stateDir)?.dedeuserid } catch { return 0 } })())) || 0
       return { uid, name, self: uid === own }
     } catch { return null }
@@ -1969,17 +2076,40 @@ function reportMeta() {
     } catch { return '' }
   }
   const writeDmSession = (id) => { try { writeFileSync(dmSessionFile, JSON.stringify({ id, at: Date.now() }, null, 2), 'utf8') } catch { /* 写不了下次再认 */ } }
+  /** 与 DSH session-persistence-jsonl/src/format.ts 的 projectKey 保持一致（兼容 Linux/macOS/Windows 与非 ASCII 路径） */
+  const sessionProjectKey = (cwd) => {
+    const raw = String(cwd || '')
+    if (!raw) return ''
+    let readable = ''
+    let separatorRun = false
+    for (let i = 0; i < raw.length; i++) {
+      const code = raw.charCodeAt(i)
+      const ch = String.fromCharCode(code)
+      if (ch === '/' || ch === '\\' || ch === ':') {
+        if (!separatorRun) readable += '-'
+        separatorRun = true
+      } else if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) {
+        readable += ch
+        separatorRun = false
+      } else {
+        readable += '~' + code.toString(16).toUpperCase().padStart(4, '0')
+        separatorRun = false
+      }
+    }
+    const slug = readable.replace(/^-+/, '') || 'root'
+    return `--${slug.slice(0, 251)}--`
+  }
   // 跑完之后，从 $DSH_HOME/sessions/*/<id>/ 里找"这次新出现的那个"（mtime 晚于启动时刻）
   const discoverDmSession = (sinceTs) => {
     try {
-      const root = join(process.env.DSH_HOME || join(process.env.USERPROFILE || '', '.dsh'), 'sessions')
+      const siblingSessions = join(dirname(stateDir), 'sessions')
+      const root = existsSync(siblingSessions) ? siblingSessions : join(dshHomeDir(), 'sessions')
       if (!existsSync(root)) return ''
       // ⚠️ 只认"这一轮工作目录 = 插件家"那个 workspace（否则会误认到自己聊天那条会话 ✗）
-      //    命名规则：--<盘符去掉冒号>-<路径用横线拼>--（如 --C-Users-99496-.dsh-bili-duty--）
-      const wantWs = '--' + stateDir.replace(/:/g, '').replace(/[\\/]/g, '-') + '--'
+      const wantWs = sessionProjectKey(stateDir)
       let best = ''
       let bestAt = 0
-      const scanWs = [wantWs].filter((w) => existsSync(join(root, w)))
+      const scanWs = [wantWs].filter((w) => w && existsSync(join(root, w)))
       const list = scanWs.length ? scanWs : readdirSync(root)
       for (const ws of list) {
         const wsDir = join(root, ws)
@@ -2205,7 +2335,7 @@ function reportMeta() {
         return
       }
       if (String(cfg.mentionName || '').trim()) {
-        const configured = Number(cfg.dmOwnerUid) > 0
+        const configured = Number(cfg.dmOwnerUid) > 0 || Number(cfg.dmUid) > 0
         if (!configured) {
           log('私信监听：现在只回"登录账号自己"的私信；想回你大号的话，请在高级里填「只回谁的私信」= 你自己的 UID')
         }
@@ -2426,8 +2556,7 @@ function reportMeta() {
   /** 从今天的报告里抠出"挑中的" BV 号（只认行首的 ### BV… 标题行；代码围栏里的不算） */
   const pickIdsFromReport = (file) => {
     try {
-      const fence = new RegExp('```[\s\S]*?```', 'g')
-      const text = readFileSync(file, 'utf8').replace(fence, '')
+      const text = readFileSync(file, 'utf8').replace(/```[\s\S]*?```/g, '')
       return [...new Set([...text.matchAll(/^#{2,3}[ \t]*(BV[0-9A-Za-z]{10})/gm)].map((m) => m[1]))]
     } catch { return [] }
   }
@@ -2617,11 +2746,11 @@ function reportMeta() {
   }
 
   /** 跟 spawnLogged 一样，但可以写进别的日志、可以带环境变量 */
-  const spawnTo = (cmd, args, { sink = appendInstall, env = null } = {}) => new Promise((resolve) => {
+  const spawnTo = (cmd, args, { sink = appendInstall, env = null, shell = false } = {}) => new Promise((resolve) => {
     sink(`\n$ ${cmd} ${args.join(' ')}\n`)
     let c
     try {
-      c = spawn(cmd, args, { cwd: stateDir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      c = spawn(cmd, args, { cwd: stateDir, shell: Boolean(shell), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
         env: uvEnv(env || {}) })
     } catch (e) { sink(`起不来：${e?.message ?? e}\n`); return resolve(1) }
     const w = (b) => sink(String(b))
@@ -2952,23 +3081,35 @@ function reportMeta() {
 
     if (req.method === 'POST' && path === '/api/bili-duty/config') {
       const body = await readBody(req)
-      const patch = {}
-      for (const k of ['perDay', 'peakValley', 'noon', 'night', 'autoComment', 'transcribe', 'asrModel',
+      const ALLOWED_CFG_KEYS = ['perDay', 'peakValley', 'noon', 'night', 'autoComment', 'transcribe', 'asrModel',
         'commentPerRound', 'mentionName', 'dmMode', 'dmUid',
         'keywords', 'pythonPath', 'dshBin', 'headlessProfile', 'workspace', 'reportLevel', 'replyToComments', 'replyPerRound', 'personaPrompt',
         'customTimes', 'timeSync', 'focusFollowings', 'focusLimit', 'focusTopicsEnabled', 'focusTopics', 'roundProvider', 'roundModel', 'personaFromPage', 'personaCwd', 'extraPrompt', 'memoryExcerpt',
-        'dmWatch', 'dmWatchMinutes', 'dmReplyPerDay', 'dmOwnerUid', 'dmReadImages', 'dmVisionModel']) {
+        'dmWatch', 'dmWatchMinutes', 'dmReplyPerDay', 'dmOwnerUid', 'dmReadImages', 'dmVisionModel',
+        'favFolderId']
+      const ALLOWED_SET = new Set(ALLOWED_CFG_KEYS)
+      const patch = {}
+      for (const k of ALLOWED_CFG_KEYS) {
         if (k in body) patch[k] = body[k]
+      }
+      // ⭐⭐ 2.0.4（issue #83）：**服务端空值保护** —— 前端某次自动保存会把空字符串/空数组推上来，
+      //    现在：**空值不覆盖已有值**（真要清空，显式带 `clear: ['customTimes', …]`；也支持只列在 clear 里或值为 null）✓
+      const clears = Array.isArray(body && body.clear)
+        ? body.clear.filter((k) => typeof k === 'string' && ALLOWED_SET.has(k))
+        : []
+      for (const k of clears) {
+        if (!(k in patch) || patch[k] === null || patch[k] === undefined) {
+          if (Array.isArray(DEFAULTS[k])) patch[k] = []
+          else if (typeof DEFAULTS[k] === 'number') patch[k] = 0
+          else if (typeof DEFAULTS[k] === 'boolean') patch[k] = false
+          else patch[k] = ''
+        }
       }
       for (const pathKey of ['pythonPath', 'dshBin', 'workspace', 'personaCwd']) {
         if (pathKey in patch && typeof patch[pathKey] === 'string' && /[\r\n\0]/.test(patch[pathKey])) {
           return sendJson(res, 400, { ok: false, error: `${pathKey} 包含非法控制字符` })
         }
       }
-      // ⭐⭐ 2.0.4（issue #83）：**服务端空值保护** —— 前端某次自动保存会把空字符串/空数组推上来，
-      //    以前照单全收 ⇒ 用户配好的人设/关键词"过一会儿自己变空" ✗
-      //    现在：**空值不覆盖已有值**（真要清空，得显式带 `clear: ['keywords', …]`）✓
-      const clears = Array.isArray(body && body.clear) ? body.clear : []
       const isBlank = (v) => (v === '' || v === null || v === undefined || (Array.isArray(v) && v.length === 0))
       //    ⚠️ 光看内存里的 cfg 不够（宿主设置层覆盖过它）⇒ 再把 config.json 里那份也算上 ✓
       const savedForGuard = (() => { try { return readJson(join(stateDir, 'config.json'), {}) || {} } catch { return {} } })()
@@ -2986,6 +3127,7 @@ function reportMeta() {
       if ('dmMode' in patch) patch.dmMode = ['off', 'only', 'both'].includes(String(patch.dmMode)) ? String(patch.dmMode) : 'off'
       if ('dmUid' in patch) patch.dmUid = Math.max(0, Math.min(Number(patch.dmUid) || 0, Number.MAX_SAFE_INTEGER))
       const { clean, host } = await persistCfg(patch)
+      if ('dmWatchMinutes' in clean) startDmWatch()
       log(`设置已更新：${JSON.stringify(clean)}（DSH 那边${host.ok ? '已同步' : '没写成：' + host.error}）`)
       return sendJson(res, 200, { ok: true, config: cfg, host })
     }
@@ -3179,40 +3321,113 @@ function reportMeta() {
         try { const p = join(stateDir, 'duty.log'); return existsSync(p) ? readFileSync(p, 'utf8').slice(-6000) : '（没有 duty.log）' }
         catch (e) { return '（日志读不到：' + String(e?.message ?? e) + '）' }
       })()
-      const free = (() => { try { const s = statSync ? null : null; return '' } catch { return '' } })()
-      // ⭐⭐ 2.0.4（第三方体检第 5 条）：脱敏改成**按字段白名单遮** ——
-      //    以前只遮 dmUid，人设全文 / 昵称 / 工作区路径全在，而"复制诊断"是会被贴到群里的 ✗
+      const resolvedDsh = (() => {
+        try { return resolveDsh() }
+        catch (e) { return { error: String(e?.message ?? e) } }
+      })()
+      // ⭐⭐ 脱敏：隐藏 dmUid / dmOwnerUid / extraPrompt / personaCwd / dshBin / pythonPath / personaPrompt / mentionName / workspace / keywords
       const masked = (() => {
-        const SENSITIVE = ['personaPrompt', 'mentionName', 'workspace', 'dshBin', 'dmUid', 'dmOwnerUid', 'keywords']
+        const SENSITIVE = [
+          'personaPrompt', 'extraPrompt', 'mentionName', 'workspace', 'personaCwd',
+          'dshBin', 'pythonPath', 'dmUid', 'dmOwnerUid', 'keywords',
+        ]
         const c = { ...cfg }
         for (const k of SENSITIVE) {
           const v = c[k]
-          if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) { c[k] = ''; continue }
-          c[k] = Array.isArray(v) ? '(已填 ' + v.length + ' 项)' : '(已填 ' + String(v).length + ' 字)'
+          if (k === 'dmUid' || k === 'dmOwnerUid') {
+            c[k] = Number(v) > 0 ? '(已填，已脱敏)' : 0
+            continue
+          }
+          if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) { c[k] = Array.isArray(v) ? [] : ''; continue }
+          if (k === 'pythonPath' || k === 'dshBin' || k === 'workspace' || k === 'personaCwd') {
+            c[k] = '(已填，路径已脱敏)'
+          } else {
+            c[k] = Array.isArray(v) ? '(已填 ' + v.length + ' 项)' : '(已填 ' + String(v).length + ' 字)'
+          }
         }
         return JSON.stringify(c, null, 2)
       })()
-      // ⭐ 日志里会打"收到新消息 —— 前 40 字"，那等于把私信内容塞进诊断信息 ⇒ 一律略去
-      const tailSafe = tail.split('\n').map((line) => (/收到新消息|私信内容|私信监听：收到/.test(line) ? '（一行私信内容已略去）' : line)).join('\n')
+      // 收集本机路径与敏感值用于日志尾部二次脱敏（按长度降序，避免子串先被替换）
+      const redactLiterals = (() => {
+        const items = new Set()
+        const addPath = (p) => {
+          const s = String(p || '').trim()
+          if (s.length >= 3 && (s.includes('/') || s.includes('\\'))) items.add(s)
+        }
+        addPath(outDir)
+        addPath(stateDir)
+        addPath(dshHomeDir())
+        addPath(homedir())
+        addPath(cfg.pythonPath)
+        addPath(cfg.dshBin)
+        addPath(cfg.personaCwd)
+        addPath(cfg.workspace)
+        addPath(dshCliCached())
+        if (resolvedDsh && !resolvedDsh.missing && !resolvedDsh.error) {
+          addPath(resolvedDsh.command)
+          for (const a of (resolvedDsh.args || [])) addPath(a)
+        }
+        const secrets = new Set()
+        const addSecret = (s) => {
+          const t = String(s || '').trim()
+          if (t.length >= 2) secrets.add(t)
+        }
+        addSecret(cfg.extraPrompt)
+        addSecret(cfg.personaPrompt)
+        addSecret(cfg.mentionName)
+        const uids = new Set()
+        for (const u of [Number(cfg.dmUid), Number(cfg.dmOwnerUid), Number(dmUidCache)]) {
+          if (Number.isFinite(u) && u > 0) uids.add(String(u))
+        }
+        return {
+          paths: [...items].sort((a, b) => b.length - a.length),
+          secrets: [...secrets].sort((a, b) => b.length - a.length),
+          uids: [...uids].sort((a, b) => b.length - a.length),
+        }
+      })()
+      const redactLine = (line) => {
+        if (/收到新消息|私信内容|私信监听：收到/.test(line)) return '（一行私信内容已略去）'
+        if (/设置已更新：/.test(line)) return '（一行设置变更详情已脱敏）'
+        let out = line
+        for (const p of redactLiterals.paths) out = out.split(p).join('<REDACTED_PATH>')
+        for (const s of redactLiterals.secrets) out = out.split(s).join('<REDACTED>')
+        for (const u of redactLiterals.uids) out = out.split(u).join('<REDACTED_UID>')
+        out = out
+          .replace(/\b(?:uid|mid)\s*[=:]\s*\d+/gi, 'uid=<REDACTED_UID>')
+          .replace(/\/(?:home|Users)\/[^/\s'"`<>]+/g, '/home/<user>')
+          .replace(/[A-Za-z]:\\Users\\[^\\\s'"`<>]+/g, 'C:\\Users\\<user>')
+        return out
+      }
+      const tailSafe = tail.split('\n').map(redactLine).join('\n')
+      const dshStatus = resolvedDsh.error
+        ? '探测失败'
+        : (resolvedDsh.missing
+          ? '没找到'
+          : ('已找到' + (resolvedDsh.fallback ? '（PATH 回退，路径已脱敏）' : '（路径已脱敏）')))
+      const pyConfigured = String(cfg.pythonPath || '').trim()
+      const pyStatus = !pyConfigured
+        ? '未配置'
+        : (existsSync(pyConfigured) ? '已配置（存在，路径已脱敏）' : '已配置（路径已脱敏）')
+      const todayReportFile = join(outDir, dayKey() + '.md')
       return [
         '=== 刷B站 诊断信息 ===',
         '版本：' + myVersion(),
         '平台：' + process.platform + ' ' + process.arch + ' · node ' + process.versions.node + (process.versions.electron ? ' · electron ' + process.versions.electron : ''),
-        'dsh：' + (() => { try { const d = resolveDsh(); return d.missing ? '没找到（' + d.hint + '）' : d.command + ' ' + d.args.join(' ') } catch (e) { return '探测失败：' + e?.message } })(),
+        'dsh：' + dshStatus,
         'headless profile：' + effectiveProfile() + '（最小权限：' + dutyProfileState + '）',
-        'pythonPath：' + cfg.pythonPath,
+        'pythonPath：' + pyStatus,
         'venv 就绪：' + (venvReadyNow() ? '是' : '否') + (missingVenvDeps().length ? '（缺：' + missingVenvDeps().join(' / ') + '）' : ''),
         '转写环境：' + (existsSync(join(stateDir, '.venv-asr')) ? '在' : '没装'),
         'B站 登录：' + (hasCredential() ? '有凭证' : '没有凭证'),
-        '投递方式：' + (cfg.dmMode || 'off') + (Number(cfg.dmUid) > 0 ? '（UID 已填 ' + cfg.dmUid + '）' : '（UID 没填，会用昵称查）'),
+        '投递方式：' + (cfg.dmMode || 'off') + (Number(cfg.dmUid) > 0 ? '（UID 已填，已脱敏）' : '（UID 没填，会用昵称查）'),
         '自动评论：' + (cfg.autoComment ? '开' : '关') + ' · 回复评论：' + (cfg.replyToComments ? '开' : '关'),
-        '家目录：' + stateDir,
-        '今天的报告：' + join(outDir, dayKey() + '.md'),
+        '家目录：' + (existsSync(stateDir) ? '存在（路径已脱敏）' : '不存在'),
+        '今天的报告：' + (existsSync(todayReportFile) ? '已生成（' + dayKey() + '.md）' : '尚未生成（' + dayKey() + '.md）'),
         '',
         '--- 配置（已脱敏）---',
         masked,
         '',
-        '--- duty.log 末尾（私信内容已略去）---',
+        '--- duty.log 末尾（敏感信息已脱敏）---',
         tailSafe,
       ].join('\n')
     }
@@ -3333,28 +3548,63 @@ function reportMeta() {
     const kind = peer.principal && typeof peer.principal.kind === 'string' ? peer.principal.kind : ''
     return kind === '' || kind === 'owner'
   }
+  const isLocalOrLanV4 = (ip) => {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip)
+    if (!m) return false
+    const a = Number(m[1]), b = Number(m[2]), c = Number(m[3]), d = Number(m[4])
+    if (a > 255 || b > 255 || c > 255 || d > 255) return false
+    return a === 127 || a === 10 || (a === 100 && b >= 64 && b <= 127) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+  }
+  /** 校验 Host 为本机回环或局域网 IP 字面量（拒绝任意域名、0.0.0.0、169.254/16 与公网 IP，防 DNS Rebinding） */
+  const hostIsLocalOrLan = (rawHost) => {
+    const raw = String(rawHost || '').trim()
+    if (!raw) return true
+    let name = ''
+    if (raw.startsWith('[')) {
+      const close = raw.indexOf(']')
+      if (close < 0) return false
+      const rest = raw.slice(close + 1)
+      if (rest !== '' && !/^:\d+$/.test(rest)) return false
+      const v6 = raw.slice(1, close).split('%')[0].toLowerCase()
+      if (isIP(v6) !== 6) return false
+      return v6 === '::1' || /^fe[89ab]/i.test(v6) || /^f[cd]/i.test(v6)
+    }
+    const colon = raw.indexOf(':')
+    if (colon >= 0) {
+      if (!/^:\d+$/.test(raw.slice(colon))) return false
+      name = raw.slice(0, colon).toLowerCase()
+    } else {
+      name = raw.toLowerCase()
+    }
+    if (name === 'localhost') return true
+    if (isIP(name) === 4) return isLocalOrLanV4(name)
+    return false
+  }
   const sameOriginOk = (req) => {
     try {
-      const sfs = String(req.headers['sec-fetch-site'] || '').toLowerCase()
+      const sfs = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase()
       if (sfs === 'cross-site') return false
-      const host = String(req.headers.host || '')
+      if (sfs !== '' && sfs !== 'same-origin' && sfs !== 'same-site' && sfs !== 'none') return false
+      const host = String(req.headers.host || '').trim()
       if (!host) return true   // 没有 Host 头 = 不是浏览器/不是外来的 HTTP 请求
-      if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host)) return false
-      const pick = String(req.headers.origin || req.headers.referer || '')
+      if (!hostIsLocalOrLan(host)) return false
+      const pick = String(req.headers.origin || req.headers.referer || '').trim()
       if (!pick) return true   // 不是浏览器发的（本机脚本/宿主内部）
       if (pick === 'null' || /^(file|app|dsh):/i.test(pick)) {
         return req.headers['x-companion-client'] === '1'
       }
       try {
         const u = new URL(pick)
+        if (!/^https?:$/.test(u.protocol)) return false
         // ⭐ 2.0.5（采纳 PR #94）：**端口也要比** —— 只比 hostname 的话，
-        //    本机上另一个端口的页面（dev server / Jupyter / 有 XSS 的本地页）也能驱动这些写接口 ✗
+        //    本机上另一个端口的页面也能驱动这些写接口 ✗
         const originAuthority = String(u.host || '').toLowerCase()
-        const hostAuthority = String(host).toLowerCase()
+        const hostAuthority = host.toLowerCase()
         if (originAuthority && originAuthority === hostAuthority) return true
         const defaultPort = u.protocol === 'https:' ? '443' : '80'
-        const withPort = (u.hostname + ':' + (u.port || defaultPort)).toLowerCase()
-        return withPort === hostAuthority
+        const bracketedHost = u.hostname.includes(':') && !u.hostname.startsWith('[') ? `[${u.hostname}]` : u.hostname
+        const withPort = `${bracketedHost}:${u.port || defaultPort}`.toLowerCase()
+        return withPort === hostAuthority || (hostAuthority === bracketedHost.toLowerCase() && (u.port || defaultPort) === defaultPort)
       } catch { return false }
     } catch { return false }
   }
