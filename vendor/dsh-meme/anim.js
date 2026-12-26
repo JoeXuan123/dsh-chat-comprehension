@@ -73,8 +73,7 @@ function scanGif(buf) {
       if (pos >= buf.length) break
       const label = buf[pos++]
       if (label === 0xf9) {
-        const size = buf[pos]
-        if (size >= 4) {
+        if (pos < buf.length && buf[pos] >= 4 && pos + 4 < buf.length) {
           const flags = buf[pos + 1]
           gce = {
             disposal: (flags >> 2) & 7,
@@ -84,7 +83,9 @@ function scanGif(buf) {
         }
         pos = skipSubBlocks(buf, pos)
       } else if (label === 0xff) {
+        if (pos >= buf.length) break
         const size = buf[pos]
+        if (pos + 1 + size > buf.length) break
         const id = ascii(buf, pos + 1, pos + 1 + size)
         const dataPos = pos + 1 + size
         if (id === 'NETSCAPE2.0' || id === 'ANIMEXTS1.0') {
@@ -92,7 +93,7 @@ function scanGif(buf) {
           let p = dataPos
           while (p < buf.length) {
             const n = buf[p++]
-            if (n === 0) break
+            if (n === 0 || p + n > buf.length) break
             if (n >= 3 && buf[p] === 1) {
               loop = u16le(buf, p + 1)
               hasLoop = true
@@ -178,10 +179,10 @@ function lzwDecode(data, minCodeSize, pixelCount) {
   let codeSize = minCodeSize + 1
   let nextCode = endCode + 1
   const prefix = new Int32Array(4096)
+  prefix.fill(-1)
   const suffix = new Uint8Array(4096)
   const firstChar = new Uint8Array(4096)
   for (let i = 0; i < clearCode; i++) {
-    prefix[i] = -1
     suffix[i] = i
     firstChar[i] = i
   }
@@ -206,22 +207,24 @@ function lzwDecode(data, minCodeSize, pixelCount) {
       continue
     }
     if (code === endCode) break
+    if (code >= 4096 || code > nextCode) break
     let sp = 0
     let c = code
-    if (c >= nextCode) {
-      // 特殊情形:编码器刚加入的码,解码器还没建好它
-      if (prev < 0) break
+    if (c === nextCode) {
+      // 特殊情形(KwKwK):编码器刚加入的码,解码器还没建好它
+      if (prev < 0 || nextCode >= 4096) break
       stack[sp++] = firstChar[prev]
       c = prev
     }
-    while (c >= 0 && sp < stack.length) {
+    while (c >= 0 && c < 4096 && sp < stack.length) {
       stack[sp++] = suffix[c]
       c = prefix[c]
     }
+    if (c >= 0) break
     while (sp > 0 && outPos < pixelCount) out[outPos++] = stack[--sp]
     if (prev >= 0 && nextCode < 4096) {
       prefix[nextCode] = prev
-      suffix[nextCode] = firstChar[code >= nextCode ? prev : code]
+      suffix[nextCode] = firstChar[code === nextCode ? prev : code]
       firstChar[nextCode] = firstChar[prev]
       nextCode++
       if (nextCode === (1 << codeSize) && codeSize < 12) codeSize++
@@ -431,7 +434,8 @@ function scanWebp(buf) {
     const type = ascii(buf, pos, pos + 4)
     const size = buf.readUInt32LE(pos + 4)
     const dataPos = pos + 8
-    const dataEnd = Math.min(buf.length, dataPos + size)
+    if (size > buf.length - dataPos) break
+    const dataEnd = dataPos + size
     if (type === 'VP8X' && size >= 10) {
       const flags = buf[dataPos]
       animated = (flags & 0x02) !== 0
@@ -444,7 +448,9 @@ function scanWebp(buf) {
       // ANMF 第 12 字节起是 24 位帧时长(毫秒)
       totalMs += u24le(buf, dataPos + 12)
     }
-    pos = dataEnd + (size & 1)
+    const nextPos = dataEnd + (size & 1)
+    if (nextPos <= pos) break
+    pos = nextPos
   }
   if (!animated || frames < 2) return null
   return { format: 'webp', width, height, frameCount: frames, totalMs, loop, infiniteLoop: loop === 0, decodable: false }
@@ -464,6 +470,7 @@ function scanApng(buf) {
     const len = buf.readUInt32BE(pos)
     const type = ascii(buf, pos + 4, pos + 8)
     const dataPos = pos + 8
+    if (len > buf.length - dataPos - 4) break
     if (type === 'IHDR' && len >= 8) {
       width = buf.readUInt32BE(dataPos)
       height = buf.readUInt32BE(dataPos + 4)
@@ -479,8 +486,9 @@ function scanApng(buf) {
     } else if (type === 'IEND') {
       break
     }
-    pos = dataPos + len + 4
-    if (pos <= dataPos) break
+    const nextPos = dataPos + len + 4
+    if (nextPos <= pos) break
+    pos = nextPos
   }
   const frameCount = declaredFrames || fcTLCount
   if (frameCount < 2) return null

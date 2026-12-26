@@ -89,6 +89,35 @@ export function readQqPeers() {
   return out
 }
 
+/**
+ * 更新 qq-peers.json 中某个 peer 的 current（解绑清成 ''，绑定切到新 sessionId）。
+ * 不清 qq-peers.json 时，5 秒周期的 syncQqMemoryWithPeers() 会从 row.current 把刚解绑的会话还原回来。
+ */
+export function setQqPeerCurrent(peerKey, current, options = {}) {
+  const key = String(peerKey || '')
+  if (parsePeerKey(key) === null) return false
+  const raw = readJson(qqPeersPath())
+  const peers = raw && typeof raw.peers === 'object' && raw.peers !== null ? { ...raw.peers } : {}
+  const existing = peers[key] && typeof peers[key] === 'object' ? peers[key] : null
+  const active = typeof current === 'string' ? current.trim() : ''
+  const dropSessionId = typeof options.dropSessionId === 'string' ? options.dropSessionId.trim() : ''
+  if (existing === null && active === '') return false
+  let sessions = Array.isArray(existing?.sessions)
+    ? existing.sessions.filter((id) => typeof id === 'string' && id !== '')
+    : []
+  if (dropSessionId !== '' && dropSessionId !== active) {
+    sessions = sessions.filter((id) => id !== dropSessionId)
+  }
+  if (active !== '' && !sessions.includes(active)) sessions.unshift(active)
+  peers[key] = {
+    current: active,
+    sessions: sessions.slice(0, 30),
+    updatedAt: new Date().toISOString(),
+  }
+  writeJson(qqPeersPath(), { version: 1, peers })
+  return true
+}
+
 const uniq = (list) => {
   const out = []
   for (const id of list) {
@@ -387,6 +416,49 @@ export function setQqModelOverride(peerKey, route) {
   }
   writeQqPrefs(prefs)
   return true
+}
+
+/**
+ * 与运行中的 QQ 网关 ModelResolver 同步 per-peer 模型覆盖（防直写 model-prefs.json 被内存 PrefsStore 覆写或复活）：
+ *   1. 优先调 companionQq.setModelOverride(peerKey, route) —— 零断连更新 ModelResolver 内存 + 落盘并切换活跃会话；
+ *   2. 老版补丁没有该方法时：网关运行中则先停、写盘、重启让 PrefsStore 重新加载；否则直接写盘。
+ * @returns {Promise<{ok: boolean, via: string, switched: boolean, effectiveRoute: object|null}>}
+ */
+export async function syncQqModelOverride(ctx, peerKey, route) {
+  const key = String(peerKey || '')
+  if (parsePeerKey(key) === null) return { ok: false, via: 'invalid', switched: false, effectiveRoute: null }
+  const cleanRoute = route && String(route.provider || '').trim() !== '' && String(route.model || '').trim() !== ''
+    ? {
+        provider: String(route.provider).trim(),
+        model: String(route.model).trim(),
+        ...(String(route.reasoningEffort || '').trim() !== '' ? { reasoningEffort: String(route.reasoningEffort).trim() } : {}),
+      }
+    : null
+  try {
+    const qq = serviceOf(ctx, 'companionQq')
+    if (qq && typeof qq.setModelOverride === 'function') {
+      const res = await qq.setModelOverride(key, cleanRoute)
+      if (res && res.ok) {
+        return {
+          ok: true,
+          via: 'companionQq',
+          switched: res.switched === true,
+          effectiveRoute: res.effectiveRoute && typeof res.effectiveRoute === 'object' ? res.effectiveRoute : null,
+        }
+      }
+    }
+  } catch { /* 老版补丁或服务暂不可用，降级到停/写/启或写盘 */ }
+  try {
+    const { entry } = findQqEntry(ctx)
+    const phase = gatewayPhase(entry)
+    const active = phase === 'active' || phase === 'loading'
+    if (active) await stopGatewayEntry(entry)
+    const wrote = setQqModelOverride(key, cleanRoute)
+    if (active) await startGatewayEntry(ctx, entry)
+    return { ok: wrote, via: active ? 'reload' : 'disk', switched: false, effectiveRoute: null }
+  } catch {
+    return { ok: false, via: 'error', switched: false, effectiveRoute: null }
+  }
 }
 
 /**
@@ -752,17 +824,25 @@ export async function bindQqPeer(ctx, options) {
   const { entry } = findQqEntry(ctx)
   await stopGatewayEntry(entry)
   const applied = applyBinding(options)
+  const targetPeerKey = options.peerKey || (applied.record && applied.record.peerKey)
+  // 同步 qq-peers.json 的 current，避免网关首条消息到来前 5 秒定时同步把记忆切回旧会话
+  if (targetPeerKey) setQqPeerCurrent(targetPeerKey, options.sessionId)
   // 记忆清单：当前目标 + 绑定前的旧会话（上一次 QQ 用的对话），只写这里列出的会话。
-  recordQqMemorySessions([options.sessionId, applied.previousSessionId].filter((id) => typeof id === 'string' && id !== ''), options.sessionId, options.peerKey || (applied.record && applied.record.peerKey))
+  recordQqMemorySessions([options.sessionId, applied.previousSessionId].filter((id) => typeof id === 'string' && id !== ''), options.sessionId, targetPeerKey)
   const reload = await startGatewayEntry(ctx, entry)
   return { ...applied, reload }
 }
 
-/** 解绑：同样先停网关、还原 prefs、再起网关。 */
+/** 解绑：同样先停网关、还原 prefs、清 qq-peers.json 与记忆 current、再起网关。 */
 export async function unbindQqPeer(ctx, peerKey) {
   const { entry } = findQqEntry(ctx)
   await stopGatewayEntry(entry)
   const removed = removeBinding(peerKey)
+  const dropSessionId = removed.record && typeof removed.record.sessionId === 'string' && removed.record.sessionId !== removed.restoredSessionId
+    ? removed.record.sessionId
+    : ''
+  // 清掉 qq-peers.json 的 current（并移除解绑的外部会话），防止 5 秒定时同步把已解绑会话还原回来
+  setQqPeerCurrent(peerKey, '', { dropSessionId })
   // 解绑后没有「当前 QQ 对话」了：历史仍保留，但不再往任何会话里注入记忆。
   setQqMemoryCurrent('', peerKey)
   const reload = await startGatewayEntry(ctx, entry)

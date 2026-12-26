@@ -43,7 +43,7 @@ import {
   statePath,
   writeTextFile,
 } from './persona.js'
-import { bindQqPeer, parsePeerKey, qqStatus, readBindings, readQqPeers, resetQqPeerSession, setQqModelOverride, syncQqMemoryWithPeers, unbindQqPeer } from './qq.js'
+import { bindQqPeer, parsePeerKey, qqStatus, readBindings, readQqPeers, resetQqPeerSession, syncQqMemoryWithPeers, syncQqModelOverride, unbindQqPeer } from './qq.js'
 import {
   composeChatPersona,
   listChats,
@@ -93,6 +93,8 @@ const LEGAL_LOCAL_NAME = /^[A-Za-z0-9._-]{1,64}\.md$/
 
 export function sanitizeLocalNames(list) {
   if (!Array.isArray(list)) return null
+  // 显式传空数组 [] 表示关闭「优先读项目内 AGENT.md」，不能落成 null 回退默认
+  if (list.length === 0) return []
   const names = list.filter((n) => typeof n === 'string' && LEGAL_LOCAL_NAME.test(n.trim())).map((n) => n.trim())
   return names.length > 0 ? names.slice(0, 5) : null
 }
@@ -639,7 +641,7 @@ export function apply(ctx) {
 
           /** 删掉项目内 AGENT.md（只允许删除我们探测到的那份）。 */
           const removeLocal = async (cwd) => {
-            const names = config.localNames
+            const names = config.localNames.length > 0 ? config.localNames : DEFAULT_CONFIG.localNames
             for (const n of names) {
               const candidate = path.join(cwd, n)
               if (readTextFile(candidate) !== null) {
@@ -664,7 +666,7 @@ export function apply(ctx) {
                 const deleted = await removeLocal(cwd)
                 return sendJson(res, 200, { saved: true, file: deleted, scope, kind, deleted: true })
               }
-              const name = config.localNames[0]
+              const name = config.localNames[0] || DEFAULT_CONFIG.localNames[0]
               if (!LEGAL_LOCAL_NAME.test(name)) {
                 throw Object.assign(new Error(`非法人格文件名: ${name}`), { status: 400 })
               }
@@ -725,7 +727,8 @@ export function apply(ctx) {
               }
             }
             registerProject(cwd, { active: true })
-            const file = kind === 'local' ? path.join(cwd, config.localNames[0]) : slugFor(cwd).path
+            const localName = config.localNames[0] || DEFAULT_CONFIG.localNames[0]
+            const file = kind === 'local' ? path.join(cwd, localName) : slugFor(cwd).path
             if (!overwrite && readTextFile(file) !== null && !isEffectivelyEmpty(readTextFile(file) ?? '')) {
               return sendJson(res, 200, { created: false, reason: 'exists', file })
             }
@@ -781,7 +784,7 @@ export function apply(ctx) {
               } catch {
                 throw Object.assign(new Error('目标目录不存在'), { status: 400 })
               }
-              target = path.join(cwd, config.localNames[0])
+              target = path.join(cwd, config.localNames[0] || DEFAULT_CONFIG.localNames[0])
               if (readTextFile(target) === null) writeTextFile(target, buildTemplate('project', displayNameFor(cwd)))
             } else {
               target = slugFor(cwd).path
@@ -891,19 +894,28 @@ export function apply(ctx) {
           const known = await knownModel(ctx, provider, model)
           if (known === false) throw Object.assign(new Error(`DSH 里没有模型 ${provider}/${model}（provider 没启用或模型名不对）`), { status: 400 })
           const saved = saveChatModel(peerKey, { provider, model, reasoningEffort: body.reasoningEffort })
-          // 1) 写进网关自己的 per-peer 覆盖：以后新建 / 恢复这个聊天都会先用这个模型
-          let routed = false
-          try { routed = setQqModelOverride(peerKey, saved.selection) } catch { routed = false }
-          // 2) 这个 QQ 聊天的对话要是正开着，立刻换上，不用等下次重开
-          const applied = applyChatModelNow(ctx, peerKey, saved.selection)
-          return sendJson(res, 200, { ...saved, routed, applied, models: listChatModels() })
+          // 1) 与运行中 QQ 网关 ModelResolver 同步 per-peer 覆盖（避免直写磁盘被内存 PrefsStore 覆写/复活）
+          const sync = await syncQqModelOverride(ctx, peerKey, saved.selection)
+          // 2) 若网关未直接切活会话（如桌面打开的绑定会话或老版补丁），立刻对 live agent 换上
+          const applied = sync.switched || applyChatModelNow(ctx, peerKey, saved.selection)
+          return sendJson(res, 200, { ...saved, routed: sync.ok, applied, models: listChatModels() })
         }
         if (route === '/chats/model/delete' && req.method === 'POST') {
           const body = await readBody(req)
           const peerKey = String(body.peerKey || '')
           const removed = removeChatModel(peerKey)
-          try { setQqModelOverride(peerKey, null) } catch { /* 网关没装也不影响删除 */ }
-          return sendJson(res, 200, { ...removed, models: listChatModels() })
+          // 1) 同步清除 ModelResolver 内存与磁盘覆盖，防止旧覆盖被复活
+          const sync = await syncQqModelOverride(ctx, peerKey, null)
+          // 2) 删除单聊模型覆盖后，将当前活跃会话切回默认模型（网关有效默认 > QQ 全局默认 > 宿主默认）
+          const fallbackRoute = sync.effectiveRoute || resolveDefaultRouteForChat(ctx)
+          const reverted = sync.switched || (fallbackRoute !== null && applyChatModelNow(ctx, peerKey, fallbackRoute))
+          return sendJson(res, 200, {
+            ...removed,
+            routed: sync.ok,
+            applied: reverted,
+            effectiveRoute: fallbackRoute,
+            models: listChatModels(),
+          })
         }
         if (route === '/qq' && req.method === 'GET') {
           return sendJson(res, 200, { qq: qqStatus(ctx) })
@@ -1010,6 +1022,23 @@ async function knownModel(ctx, provider, model) {
   } catch {
     return false
   }
+}
+
+/** 解析 QQ 会话回退默认模型：先 QQ 默认模型(companion-model.json)，再宿主 agentDefaultModel。 */
+function resolveDefaultRouteForChat(ctx) {
+  const qqDefault = globalModel()
+  if (qqDefault !== null) return qqDefault
+  try {
+    const adm = typeof ctx?.get === 'function' ? ctx.get('agentDefaultModel') : ctx?.agentDefaultModel
+    const sel = adm && typeof adm.currentSelection === 'function' ? adm.currentSelection() : null
+    const provider = String(sel?.provider || '').trim()
+    const model = String(sel?.model || '').trim()
+    if (provider && model) {
+      const reasoningEffort = String(sel?.reasoningEffort || '').trim()
+      return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+    }
+  } catch { /* ignore */ }
+  return null
 }
 
 /** 给这个 QQ 聊天正在用的对话立刻换模型；返回是否换上了。 */

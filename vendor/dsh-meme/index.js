@@ -21,11 +21,11 @@ import { join, dirname, resolve, sep, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import {
   MemesStore, defaultPacksDir, scanPacks, readPackMeta, isPackDir, bundledPacksDir,
-  resolveActiveRoot, liveStore, registerSendMemeTool, dshHome, enabledPackIds, packDeleteDir,
+  resolveActiveRoot, liveStore, registerSendMemeTool, dshHome, dshDataDir, enabledPackIds, packDeleteDir,
   searchRows, prunePackKeywords, imChannelOfSession, IM_CHANNEL_LABELS,
   SEND_MODES, normalizeSendMode, LAYOUT_MODES, normalizeLayoutMode, openIndexWriter,
   scanRowFor, walkPackImages, ensurePackAt, movePackEntries, isInsidePluginPackage, SCAN_IMAGE_EXTS,
@@ -72,6 +72,8 @@ const isPrivateIp = (raw) => {
   if (isIP(ip) === 4) return isPrivateV4(ip)
   if (isIP(ip) === 6) {
     if (ip === '::' || ip === '::1') return true
+    // 零压缩未展开的回环/未指定地址(如 0:0:0:0:0:0:0:1 / 0:0:0:0:0:0:0:0)
+    if (/^(?:0+:){6}0+:[01]$/.test(ip)) return true
     if (ip.startsWith('::ffff:')) {
       const mapped = ip.slice(7)
       if (isIP(mapped) === 4) return isPrivateV4(mapped)
@@ -82,6 +84,20 @@ const isPrivateIp = (raw) => {
       }
       return true
     }
+    const expandedMapped = /^(?:0+:){5}ffff:(.+)$/.exec(ip)
+    if (expandedMapped) {
+      const mapped = expandedMapped[1]
+      if (isIP(mapped) === 4) return isPrivateV4(mapped)
+      const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped)
+      if (hex) {
+        const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16)
+        return isPrivateV4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`)
+      }
+      return true
+    }
+    // 兼容旧式 IPv4-compatible IPv6 (::127.0.0.1) 与 NAT64 (64:ff9b::...)
+    if (ip.startsWith('::') && isIP(ip.slice(2)) === 4) return isPrivateV4(ip.slice(2))
+    if (ip.startsWith('64:ff9b:')) return true
     return /^fe[89ab]/i.test(ip) || /^f[cd]/i.test(ip) || /^ff/i.test(ip)
   }
   return false
@@ -126,7 +142,7 @@ export async function assertPublicHttpUrl(raw) {
   return u
 }
 
-async function safePublicFetch(rawUrl, opts = {}, maxRedirects = 5) {
+export async function safePublicFetch(rawUrl, opts = {}, maxRedirects = 5) {
   let current = (await assertPublicHttpUrl(rawUrl)).href
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const res = await fetch(current, { ...opts, redirect: 'manual' })
@@ -639,13 +655,13 @@ export function apply(ctx, config) {
       return String(pkg.version || '').trim()
     } catch { return '' }
   })()
-  const settingsFile = join(dshHome(), '.dsh', 'dsh-expression.json')
+  const settingsFile = join(dshDataDir(), 'dsh-expression.json')
   const readSettings = () => {
     try { return JSON.parse(readFileSync(settingsFile, 'utf8')) } catch (e) { return {} }
   }
   const writeSettings = (patch) => {
     try {
-      mkdirSync(join(dshHome(), '.dsh'), { recursive: true })
+      mkdirSync(dshDataDir(), { recursive: true })
       writeFileSync(settingsFile, JSON.stringify({ ...readSettings(), ...patch }, null, 2))
     } catch (e) {}
   }
@@ -992,9 +1008,9 @@ export function apply(ctx, config) {
     try { return memes.sampleMood(tag, query, 1).mood } catch { return null }
   }
 
-  // ---- 发送通道:QQ 优先,Web 兜底;Web 里再按会话来源分流到 IM 原生图片 ----
+  // ---- 发送通道:QQ 与 Web 按会话动态分流,且支持 companionQq 晚于 webServer 到达 ----
   // dsh-im 只在进程内时提供 dsh_im_return_file;这里传的是「运行时判断」而不是
-  // apply 时的快照——插件装载顺序不定,dsh-im 可能比 dsh-meme 晚就绪。
+  // apply 时的快照——插件装载顺序不定,dsh-im 与 companionQq 都可能比 dsh-meme 晚就绪。
   const imToolOptions = () => ({
     imChannelOf: (session) => (hasImDelivery() ? imChannelOfSession(session) : null),
     imReady: hasImDelivery(),
@@ -1002,30 +1018,95 @@ export function apply(ctx, config) {
     // 跨启用图库的真实分类统计:send_meme 没命中时给模型有用的换词建议(issue #53)
     tagStats: () => sampler.tagStats(),
   })
-  const qq = ctx.get('companionQq')
-  const sendImage = qq !== undefined && typeof qq.sendImage === 'function'
-    ? (path, caption, opts) => qq.sendImage(path, caption, opts)
-    : null
-  if (sendImage || urlPrefix) {
-    registerToolWhenReady(ctx, 'send_meme', () => {
-      registerSendMemeTool(ctx, sampler, sendImage, urlPrefix, imToolOptions())
-      console.log(`[dsh-expression] send_meme 已注册(${sendImage ? 'QQ' : 'Web'}通道${!sendImage && hasImDelivery() ? '+IM' : ''},${urlPrefix || '无路由'})`)
-    })
-  } else {
-    console.log('[dsh-expression] 无可用发送通道(需要 dsh-companion 的 QQ 或 webServer),未注册 send_meme')
+  const getCompanionQq = () => {
+    try {
+      const service = ctx.get && ctx.get('companionQq')
+      return service !== undefined && service !== null && typeof service.sendImage === 'function' ? service : null
+    } catch { return null }
+  }
+  /** 判断 sessionId 是否归属 QQ 通道(绝不把普通 Web 会话错判成 QQ,防 P0 #1 跨通道泄露)。 */
+  const isQqSessionId = (sessionId, qqService) => {
+    const sid = String(sessionId || '').trim()
+    if (!sid || !qqService) return false
+    if (typeof qqService.hasSession === 'function') {
+      try { return Boolean(qqService.hasSession(sid)) } catch { return false }
+    }
+    if (typeof qqService.isQqSession === 'function') {
+      try { return Boolean(qqService.isQqSession(sid)) } catch { return false }
+    }
+    // 兜底(老版 qqbot 补丁尚无 hasSession 时):只认落盘记录的 QQ 会话 id
+    const dataDir = dshDataDir()
+    try {
+      const raw = JSON.parse(readFileSync(join(dataDir, 'agents', 'qq-peers.json'), 'utf8'))
+      const peers = raw && typeof raw.peers === 'object' && raw.peers ? raw.peers : {}
+      for (const row of Object.values(peers)) {
+        if (!row || typeof row !== 'object') continue
+        if (row.current === sid) return true
+        if (Array.isArray(row.sessions) && row.sessions.includes(sid)) return true
+      }
+    } catch { /* ignore */ }
+    try {
+      const raw = JSON.parse(readFileSync(join(dataDir, 'agents', 'qq-bindings.json'), 'utf8'))
+      const list = raw && Array.isArray(raw.bindings) ? raw.bindings : []
+      if (list.some((b) => b && b.sessionId === sid)) return true
+    } catch { /* ignore */ }
+    try {
+      const qqHome = (typeof process.env.DSH_QQBOT_HOME === 'string' && process.env.DSH_QQBOT_HOME.trim())
+        ? process.env.DSH_QQBOT_HOME.trim()
+        : join(homedir(), '.dsh-qqbot')
+      const raw = JSON.parse(readFileSync(join(qqHome, 'model-prefs.json'), 'utf8'))
+      const ids = raw && typeof raw.sessionIds === 'object' && raw.sessionIds ? raw.sessionIds : {}
+      for (const v of Object.values(ids)) {
+        if (String(v) === sid) return true
+      }
+    } catch { /* ignore */ }
+    return false
+  }
+  const dynamicSendImage = (path, caption, opts) => {
+    const live = getCompanionQq()
+    if (!live) return Promise.resolve({ ok: false, error: 'QQ 通道未就绪' })
+    return live.sendImage(path, caption, opts)
   }
 
-  // companionQq 迟到时补挂(静态插件与 companion 装载顺序不定)。
-  const register = () => {
-    if (sendImage || urlPrefix) return
-    const qqNow = ctx.get('companionQq')
-    if (qqNow !== undefined && typeof qqNow.sendImage === 'function') {
-      registerToolWhenReady(ctx, 'send_meme', () => {
-        registerSendMemeTool(ctx, sampler, (path, caption, opts) => qqNow.sendImage(path, caption, opts), urlPrefix, imToolOptions())
+  let sendMemeMode = null
+  let disposeSendMeme = null
+  let sendMemeGen = 0
+  const mountSendMeme = () => {
+    const hasQq = getCompanionQq() !== null
+    const desiredMode = hasQq ? (urlPrefix ? 'dual' : 'qq') : (urlPrefix ? 'web' : null)
+    if (!desiredMode) return
+    if (sendMemeMode === desiredMode) return
+    sendMemeMode = desiredMode
+    const gen = ++sendMemeGen
+    registerToolWhenReady(ctx, 'send_meme', () => {
+      if (gen !== sendMemeGen) return
+      if (typeof disposeSendMeme === 'function') {
+        const prev = disposeSendMeme
+        disposeSendMeme = null
+        try { prev() } catch { /* ignore */ }
+      }
+      const sender = hasQq ? dynamicSendImage : null
+      const d = registerSendMemeTool(ctx, sampler, sender, urlPrefix, {
+        ...imToolOptions(),
+        isQqSession: (sid) => isQqSessionId(sid, getCompanionQq()),
       })
-    }
+      if (typeof d === 'function') disposeSendMeme = d
+      const label = desiredMode === 'dual' ? 'QQ+Web' : (desiredMode === 'qq' ? 'QQ' : 'Web')
+      console.log(`[dsh-expression] send_meme 已注册(${label}通道${hasImDelivery() ? '+IM' : ''},${urlPrefix || '无路由'})`)
+    })
   }
-  ctx.on('companionQq/available', register)
+
+  if (getCompanionQq() || urlPrefix) {
+    mountSendMeme()
+  } else {
+    console.log('[dsh-expression] 无可用发送通道(需要 dsh-companion 的 QQ 或 webServer),暂未注册 send_meme,等待 companionQq')
+  }
+
+  // companionQq 晚于 webServer 就绪时自动升级为 QQ+Web 双通道(先卸载旧 Web 注册再挂载,解决 P1 #15 装载竞态)。
+  ctx.on('companionQq/available', mountSendMeme)
+  if (typeof ctx.inject === 'function') {
+    try { ctx.inject(['companionQq'], () => { mountSendMeme() }) } catch { /* optional service */ }
+  }
 
   // ---- 管理 API + 自包含管理面板(HTTP,重启不丢,任何会话可访问) ----
   // 运行时切换图库目录:校验 → 持久化设置 → 原子替换 memes/adminDb。
@@ -1141,8 +1222,11 @@ export function apply(ctx, config) {
       const indexPath = join(dir, 'index.db')
       if (!existsSync(indexPath)) {
         const initDb = new DatabaseSync(indexPath)
-        initDb.exec('CREATE TABLE IF NOT EXISTS memes (path TEXT PRIMARY KEY, tag TEXT, file_name TEXT, caption TEXT, keywords TEXT, mtime REAL, captioned_at REAL)')
-        initDb.close()
+        try {
+          initDb.exec('CREATE TABLE IF NOT EXISTS memes (path TEXT PRIMARY KEY, tag TEXT, file_name TEXT, caption TEXT, keywords TEXT, mtime REAL, captioned_at REAL)')
+        } finally {
+          try { initDb.close() } catch { /* 已关闭 */ }
+        }
       }
       const next = new MemesStore(dir)
       const nextDb = openIndexWriter(dir)
@@ -1528,7 +1612,7 @@ export function apply(ctx, config) {
     let preferredMirrorPrefix = ''
     const REMOTE_DIR_ATTEMPT_TIMEOUT = 6000
     // 上次成功拉到的目录落盘:所有镜像都挂时至少还能看到目录、安装旧版本图库(UI 会带「本地缓存」提示)
-    const catalogCacheFile = join(dshHome(), '.dsh', 'dsh-meme-catalog-cache.json')
+    const catalogCacheFile = join(dshDataDir(), 'dsh-meme-catalog-cache.json')
     const withCacheBust = (u) => u + (u.includes('?') ? '&' : '?') + 't=' + Date.now()
     const shortFetchError = (error) => {
       const cause = error && error.cause
@@ -1553,22 +1637,22 @@ export function apply(ctx, config) {
     }
     /** 解析目录 JSON:支持裸数组与 { packs: [] },过滤掉没有下载地址的脏条目。 */
     const readDirectoryPayload = async (res) => {
-      const raw = await res.json()
+      const rawBytes = await readResponseBytesLimited(res, 4 * 1024 * 1024, '目录')
+      const raw = JSON.parse(rawBytes.toString('utf8'))
       const list = Array.isArray(raw) ? raw : (Array.isArray(raw && raw.packs) ? raw.packs : null)
       if (!list) throw new Error('目录不是数组或 { packs: [] }')
       return list.filter((e) => e && (e.manifestUrl || e.archiveUrl))
     }
-    /** 同一层候选并发竞速:谁先返回合法目录用谁,其余请求中止(被墙直链不会拖住整个面板)。 */
+    /** 同一层候选并发竞速:谁先返回合法目录用谁,其余请求中止(走 safePublicFetch 做 DNS/SSRF 与手动重定向复验)。 */
     const raceDirectoryUrls = async (cands, perAttemptTimeout = REMOTE_DIR_ATTEMPT_TIMEOUT) => {
       const errors = []
       if (!Array.isArray(cands) || cands.length === 0) return { ok: false, errors }
       const ctrl = new AbortController()
       const result = await Promise.any(cands.map(async (u) => {
         try {
-          const res = await fetch(withCacheBust(u), {
+          const res = await safePublicFetch(withCacheBust(u), {
             // 单次 6s 上限(可被总预算压低):国内直连 raw 往往一直挂着,不能等 8s 才换下一个
             signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(Math.max(1000, perAttemptTimeout))]),
-            redirect: 'follow',
           })
           if (!res.ok) throw new Error('HTTP ' + res.status)
           return { ok: true, entries: await readDirectoryPayload(res), source: u }
@@ -1599,7 +1683,7 @@ export function apply(ctx, config) {
     const fetchDownloadCounts = async (entries) => {
       const repos = new Set()
       for (const e of (entries || [])) {
-        const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\//.exec(String((e && e.archiveUrl) || ''))
+        const m = /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/releases\/download\//.exec(String((e && e.archiveUrl) || ''))
         if (m) repos.add(m[1] + '/' + m[2])
       }
       const key = [...repos].sort().join(',')
@@ -1609,12 +1693,13 @@ export function apply(ctx, config) {
       const merged = {}
       for (const repo of repos) {
         try {
-          const res = await fetch('https://api.github.com/repos/' + repo + '/releases?per_page=100', {
+          const res = await safePublicFetch('https://api.github.com/repos/' + repo + '/releases?per_page=100', {
             headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'dsh-meme' },
             signal: AbortSignal.timeout(8000),
           })
           if (!res.ok) continue
-          Object.assign(merged, parseDownloadCounts(await res.json()))
+          const rawBytes = await readResponseBytesLimited(res, 2 * 1024 * 1024, '下载量')
+          Object.assign(merged, parseDownloadCounts(JSON.parse(rawBytes.toString('utf8'))))
         } catch { /* 拉不到就少显示一个数字 */ }
       }
       downloadCache = { at: Date.now(), data: merged, key }
@@ -2193,18 +2278,35 @@ export function apply(ctx, config) {
             return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t)
           }
           const packId = u.searchParams.get('packId') || activeId
-          // packId=all:合并全部包,url 带包前缀(悬浮窗配图索引用,跨包也能渲染/取图)
+          // packId=all:合并全部包,url 带包前缀(悬浮窗配图索引用,跨包也能渲染/取图);
+          // 汇总全部包的真实 tags 并按 tag/q 精确筛选(与单包模式一致)。
           if (packId === 'all') {
-            const all = []
+            const tagParam = u.searchParams.get('tag') || undefined
+            const qParam = u.searchParams.get('q') || undefined
+            const allRows = []
+            const filtered = []
             for (const p of packs) {
               let store = null
               try {
                 store = new MemesStore(p.path)
-                for (const m of store.list().memes) all.push(urlFor(m, p.id))
+                const rawMemes = store.list().memes
+                for (const m of rawMemes) allRows.push(m)
+                const matched = (tagParam || qParam) ? store.list(tagParam, qParam, true).memes : rawMemes
+                for (const m of matched) filtered.push(urlFor(m, p.id))
               } catch { /* 坏库跳过 */ }
               finally { if (store) store.close() }
             }
-            json(res, { ok: true, total: all.length, tags: [], packId: activeId, packs: packList(), memes: all, remoteSubs: remoteSubs(), remoteDirUrl: remoteDirUrlList(), layoutMode: normalizeLayoutMode(readSettings().layoutMode) })
+            json(res, {
+              ok: true,
+              total: filtered.length,
+              tags: realTags(allRows),
+              packId: activeId,
+              packs: packList(),
+              memes: filtered,
+              remoteSubs: remoteSubs(),
+              remoteDirUrl: remoteDirUrlList(),
+              layoutMode: normalizeLayoutMode(readSettings().layoutMode),
+            })
             return
           }
           const pack = packs.find((p) => p.id === packId)
@@ -2565,7 +2667,7 @@ export function apply(ctx, config) {
                 value = key
               } else if (/^https?:\/\//i.test(rawValue)) {
                 if (rawValue.length > 500) throw new Error('目录地址过长(不超过 500 字符)')
-                assertPublicHttpUrlSync(rawValue)
+                await assertPublicHttpUrl(rawValue)
                 value = rawValue
               } else {
                 throw new Error('目录源只能是「官方源/镜像源」预设,或 http(s) 链接')

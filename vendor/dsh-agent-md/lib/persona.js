@@ -142,7 +142,9 @@ export function sanitizeForHost(text) {
 export function localFileFor(cwd, localNames) {
   if (typeof cwd !== 'string' || cwd.trim() === '') return null
   const dir = resolve(cwd)
-  const names = Array.isArray(localNames) && localNames.length > 0 ? localNames : DEFAULT_LOCAL_NAMES
+  // 显式传入空数组 [] 表示关闭「优先读项目内 AGENT.md」，不能回退到 DEFAULT_LOCAL_NAMES
+  const names = Array.isArray(localNames) ? localNames : DEFAULT_LOCAL_NAMES
+  if (names.length === 0) return null
   for (const name of names) {
     if (typeof name !== 'string' || name.trim() === '') continue
     const file = join(dir, name.trim())
@@ -336,7 +338,8 @@ export function decodeSessionDirName(name) {
   if (!name.startsWith('--') || !name.endsWith('--')) return ''
   const body = name.slice(2, -2)
   if (body === '') return ''
-  const sep = process.platform === 'win32' ? '\\' : '/'
+  const isWin = process.platform === 'win32'
+  const sep = isWin ? '\\' : '/'
   let text = ''
   for (let i = 0; i < body.length; i += 1) {
     if (body[i] === '~' && /^[0-9A-Fa-f]{4}$/.test(body.slice(i + 1, i + 5))) {
@@ -346,8 +349,14 @@ export function decodeSessionDirName(name) {
     }
     text += body[i] === '-' ? sep : body[i]
   }
-  // 盘符的冒号也被写成了 `-`（`D-team` 其实是 `D:\team`），这里补回来
-  return text.replace(/^([A-Za-z])[\\/]/, `$1:${sep}`).replace(/[\\/]+$/, '')
+  if (isWin) {
+    // 盘符的冒号也被写成了 `-`（`D-team` 其实是 `D:\team`），这里补回来
+    const out = text.replace(/^([A-Za-z])[\\/]/, '$1:\\').replace(/[\\/]+$/, '')
+    return /^[A-Za-z]:$/.test(out) ? `${out}\\` : out
+  }
+  // POSIX（Linux/macOS）：DSH 编码会剥掉开头的 `/`（如 `/home/aaa` → `--home-aaa--`），这里补回前导 `/`
+  const trimmed = text.replace(/^\/+/, '').replace(/\/+$/, '')
+  return trimmed === '' ? '/' : `/${trimmed}`
 }
 
 /** 读 DSH 的工作区表（坏文件回退空表：列工作区失败不能拖垮设置页）。 */

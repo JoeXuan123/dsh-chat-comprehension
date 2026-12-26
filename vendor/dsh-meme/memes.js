@@ -18,13 +18,27 @@ export function bundledPacksDir() {
 }
 
 /**
- * dsh 的 home 目录(设置/图库扫描目录的根)。
+ * dsh 的用户 home 目录(不含 .dsh 后缀,向后兼容 browse 兜底与 DSH_MEME_HOME 测试)。
  * 用 os.homedir() 而不是 process.env.HOME:Windows 上通常没有 HOME,
  * 回落成 '.' 会让设置文件和扫描目录跟着 CWD 走(历史 bug:.dsh\meme-packs 变相对路径)。
  * 测试用 DSH_MEME_HOME 覆盖到临时目录。
  */
 export function dshHome() {
   return process.env.DSH_MEME_HOME || homedir()
+}
+
+/**
+ * DSH 数据目录(默认 ~/.dsh):
+ * - DSH_MEME_HOME 显式设置时沿用 <DSH_MEME_HOME>/.dsh(兼容已有单测);
+ * - 否则优先遵循 DSH_HOME(本身即数据目录,与其他 DSH 插件保持一致);
+ * - 均未设置时回退 <homedir>/.dsh。
+ */
+export function dshDataDir() {
+  const memeHome = typeof process.env.DSH_MEME_HOME === 'string' ? process.env.DSH_MEME_HOME.trim() : ''
+  if (memeHome) return join(memeHome, '.dsh')
+  const fromEnv = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  if (fromEnv) return resolve(fromEnv)
+  return join(homedir(), '.dsh')
 }
 
 /** 内置默认图库根：随插件分发的 memes/dafeiyu-001（大肥鱼）。可用 memeRoot 覆盖。 */
@@ -34,7 +48,7 @@ export function defaultMemeRoot() {
 
 /** 用户导入/自建图库的扫描目录。 */
 export function defaultPacksDir() {
-  return join(dshHome(), '.dsh', 'meme-packs')
+  return join(dshDataDir(), 'meme-packs')
 }
 
 /**
@@ -125,15 +139,20 @@ export function readPackMeta(dir, id = basename(dir), source = 'custom') {
   } catch { /* 无 manifest 也能当包用 */ }
   let count = 0
   let cover = ''
+  let db = null
   try {
-    const db = new DatabaseSync(join(dir, 'index.db'), { readOnly: true })
+    db = new DatabaseSync(join(dir, 'index.db'), { readOnly: true })
     count = Number(db.prepare('SELECT COUNT(*) AS n FROM memes').get().n) || 0
     // 封面用图库自己的一张图(相对路径),装完的那份就在本地,不必再拉远程预览图。
     // 取法固定:优先 happy 桶里字典序第一张,保证同一图库每次算出来同一张。
     const row = db.prepare("SELECT path FROM memes ORDER BY (tag = 'happy') DESC, path ASC LIMIT 1").get()
     if (row && row.path) cover = String(row.path)
-    db.close()
   } catch { /* 空库或坏库 */ }
+  finally {
+    if (db) {
+      try { db.close() } catch { /* 已关闭 */ }
+    }
+  }
   return { id, name, description, version, count, cover, path: resolve(dir), source }
 }
 
@@ -150,30 +169,37 @@ export function readPackMeta(dir, id = basename(dir), source = 'custom') {
  */
 export function scanPacks(packsDir = defaultPacksDir()) {
   const byId = new Map()
-  const addPack = (dir, id, source) => {
-    if (!id || byId.has(id)) return
+  const addPack = (dir, id, source, overwriteBundled = false) => {
+    if (!id) return
+    const existing = byId.get(id)
+    if (existing && !(overwriteBundled && existing.source === 'bundled')) return
     byId.set(id, readPackMeta(dir, id, source))
   }
-  const addFrom = (parent, source) => {
+  const addFrom = (parent, source, overwriteBundled = false) => {
     if (!parent || !existsSync(parent)) return
-    if (isPackDir(parent)) addPack(parent, basename(parent), source)
+    if (isPackDir(parent)) addPack(parent, basename(parent), source, overwriteBundled)
     let names
     try { names = readdirSync(parent) } catch { return }
+    // 两遍扫描:先收完所有顶层子目录,再收历史遗留的嵌套子包,保证同层里顶层始终优先
+    const topDirs = []
     for (const name of names) {
       const dir = join(parent, name)
       if (!isPackDir(dir)) continue
-      addPack(dir, name, source)
+      addPack(dir, name, source, overwriteBundled)
+      topDirs.push(dir)
+    }
+    for (const dir of topDirs) {
       let subs
       try { subs = readdirSync(dir) } catch { continue }
       for (const sub of subs) {
         const subdir = join(dir, sub)
         if (!isPackDir(subdir)) continue
-        addPack(subdir, sub, source)
+        addPack(subdir, sub, source, overwriteBundled)
       }
     }
   }
-  addFrom(bundledPacksDir(), 'bundled')
-  addFrom(packsDir, 'user')
+  addFrom(bundledPacksDir(), 'bundled', false)
+  addFrom(packsDir, 'user', true)
   return [...byId.values()]
 }
 
@@ -190,6 +216,8 @@ export function resolveActiveRoot(settings = {}, configRoot) {
   // 传给 MemesStore 会抛错,调用方 return,整个插件都装不起来。
   if (settings.memeRoot && isPackDir(settings.memeRoot)) return settings.memeRoot
   if (configRoot && isPackDir(configRoot)) return configRoot
+  const defaultHit = packs.find((p) => p.id === 'dafeiyu-001')
+  if (defaultHit) return defaultHit.path
   return defaultMemeRoot()
 }
 
@@ -716,8 +744,11 @@ export function ensurePackAt(dir, meta) {
   const indexPath = join(dir, 'index.db')
   if (!existsSync(indexPath)) {
     const db = new DatabaseSync(indexPath)
-    db.exec('CREATE TABLE IF NOT EXISTS memes (path TEXT PRIMARY KEY, tag TEXT, file_name TEXT, caption TEXT, keywords TEXT, mtime REAL, captioned_at REAL)')
-    db.close()
+    try {
+      db.exec('CREATE TABLE IF NOT EXISTS memes (path TEXT PRIMARY KEY, tag TEXT, file_name TEXT, caption TEXT, keywords TEXT, mtime REAL, captioned_at REAL)')
+    } finally {
+      try { db.close() } catch { /* 已关闭 */ }
+    }
   }
   const manifestPath = join(dir, 'manifest.json')
   if (!existsSync(manifestPath)) {
@@ -801,8 +832,12 @@ function clampLimit(n) {
 }
 
 export function registerSendMemeTool(ctx, memes, sendImage, urlPrefix = null, options = {}) {
-  const webMode = !sendImage && !!urlPrefix
+  const hasQqSender = typeof sendImage === 'function'
+  const hasWebChannel = !!urlPrefix
+  const webOnly = !hasQqSender && hasWebChannel
+  const dualMode = hasQqSender && hasWebChannel
   const imChannelOf = typeof options.imChannelOf === 'function' ? options.imChannelOf : null
+  const isQqSessionFn = typeof options.isQqSession === 'function' ? options.isQqSession : null
   /** 注册时 dsh-im 是否已在进程内——只决定工具描述要不要提 IM 的发送方式 */
   const imReady = options.imReady === true
   /** 运行时的发送方式设置(auto/text/image):每次执行读一次,设置改了下一条消息就生效 */
@@ -835,25 +870,30 @@ export function registerSendMemeTool(ctx, memes, sendImage, urlPrefix = null, op
       description: '本次返回几张候选(1-20,默认 8)。拿不准就多抽点;不满意再 search 换一批。',
     },
   }
-  if (!webMode) {
+  if (!webOnly) {
     parameters.action = {
       type: 'string',
       enum: ['search', 'send'],
-      description: 'search: 按情绪或关键词取候选; send: 发送挑中的 path',
+      description: 'search: 按情绪或关键词取候选; send: 发送挑中的 path(仅 QQ 会话可用)',
     }
-    parameters.path = { type: 'string', description: 'send 时要发的图路径(来自 search 候选列表)' }
+    parameters.path = { type: 'string', description: 'send 时要发的图路径(来自 search 候选列表,仅 QQ 会话可用)' }
   }
 
-  ctx.tools.register(defineTool({
+  const modeDescription = webOnly
+    ? (imReady
+        ? '发送方式看工具结果末尾的说明:Web 聊天把 [表情: 描述] 原样写进回复(描述抄候选原文,不要带网址);IM(QQ/微信等)聊天调用 dsh_im_return_file 传候选的 path 发原生图片,不要写 [表情: ...] 标记。'
+        : '挑中后把 [表情: 描述] 原样写进回复(描述必须抄候选原文,不要带网址)——自己编的描述前端配不上图。')
+    : dualMode
+      ? ('发送方式严格按本次工具结果末尾的「发图」说明执行:QQ 聊天两步(search 看候选,再用 action=send + path 发出);Web 聊天直接把候选里的 [表情: 描述] 原样写进回复(不要调 action=send)' +
+          (imReady ? ';IM 聊天调用 dsh_im_return_file 传候选 path 发原生图片。' : '。'))
+      : '两步:search 看候选,再用 send + path 发出。'
+
+  return ctx.tools.register(defineTool({
     name: 'send_meme',
     description: '发一张表情包。两种搜法:①只给 tag(情绪)→ 从该情绪里随机抽;②给 query(关键词)→ 在 caption/关键词/图名里搜,想找特定的图(「猫」「比心」「摸鱼」)就用这个;两个都给 = 在该情绪里按关键词筛,最准。' +
       '流程:给 tag/query → 系统返回若干张候选(带 caption,数量用 limit 自己定) → 看描述觉得贴就发;不满意再 search 换一批,还不行就换词/换情绪或回文字。' +
       '情绪字典: ' + MOOD_DICT + '。' +
-      (webMode
-        ? (imReady
-            ? '发送方式看工具结果末尾的说明:Web 聊天把 [表情: 描述] 原样写进回复(描述抄候选原文,不要带网址);IM(QQ/微信等)聊天调用 dsh_im_return_file 传候选的 path 发原生图片,不要写 [表情: ...] 标记。'
-            : '挑中后把 [表情: 描述] 原样写进回复(描述必须抄候选原文,不要带网址)——自己编的描述前端配不上图。')
-        : '两步:search 看候选,再用 send + path 发出。') +
+      modeDescription +
       '发送方式以设置里的「发送方式」下拉框为准(自动/纯文字/图片),每次结果末尾的「发图」说明会告诉你怎么发。' +
       '气氛对了就主动发;发完短接,让图自己说话。',
     parameters,
@@ -862,7 +902,7 @@ export function registerSendMemeTool(ctx, memes, sendImage, urlPrefix = null, op
       render: (_args, value) => [{ type: 'text', text: value.message }],
     },
     execute(args, exec) {
-      const action = webMode ? 'search' : (args.action === 'send' ? 'send' : 'search')
+      const action = webOnly ? 'search' : (args.action === 'send' ? 'send' : 'search')
       const query = typeof args.query === 'string' ? args.query.trim() : ''
       const tag = typeof args.tag === 'string' ? args.tag.trim().toLowerCase() : ''
       const path = typeof args.path === 'string' ? args.path.trim() : ''
@@ -871,12 +911,58 @@ export function registerSendMemeTool(ctx, memes, sendImage, urlPrefix = null, op
       const textMode = sendMode === 'text'
       const imageMode = sendMode === 'image'
 
+      const sessionId = exec && exec.agent && exec.agent.session && exec.agent.session.id
+        ? String(exec.agent.session.id)
+        : String((exec && exec.agent && exec.agent.id) || '')
+
+      // 仅当本次调用确实来自 QQ 会话时才允许走 QQ 发送通道,防止 Web/其他会话跨通道误发到 QQ(P0 #1)。
+      let sessionIsQq = false
+      if (hasQqSender) {
+        if (isQqSessionFn) {
+          try { sessionIsQq = Boolean(isQqSessionFn(sessionId, exec?.agent?.session)) } catch { sessionIsQq = false }
+        } else if (!hasWebChannel) {
+          // 纯 QQ 通道注册(无 webServer)且未传判定函数:允许交由 companionQq 校验 sessionId
+          sessionIsQq = true
+        } else {
+          // 双通道共存但无判定函数:绝不猜测回落到 QQ
+          sessionIsQq = false
+        }
+      }
+
       if (action === 'send') {
         if (textMode) {
           return { ok: false, message: '当前发送方式是「纯文字」,不发图片;直接用文字接梗/描述即可' }
         }
         if (!path) {
           return { ok: false, message: 'send 需要 path——先 search 看候选,再挑一张发' }
+        }
+        if (!sessionIsQq) {
+          const imCh = imChannelOf ? imChannelOf(exec?.agent?.session) : null
+          if (imCh) {
+            let abs = ''
+            try { abs = memes.resolveStored(path) } catch { /* ignore */ }
+            const label = IM_CHANNEL_LABELS[imCh] || 'IM'
+            return {
+              ok: false,
+              message: abs
+                ? '当前会话来自 ' + label + ',不使用 QQ 通道发图;请调用 dsh_im_return_file(path="' + abs + '") 发送原生图片'
+                : '当前会话来自 ' + label + ',不使用 QQ 通道发图;请先 search 获取候选再调用 dsh_im_return_file 发送',
+            }
+          }
+          if (hasWebChannel) {
+            let caption = ''
+            try {
+              const hit = memes.list().memes.find((m) => m.path === path)
+              if (hit) caption = String(hit.caption || hit.file_name || '').slice(0, 80)
+            } catch { /* ignore */ }
+            return {
+              ok: false,
+              message: caption
+                ? '当前是 Web 网页聊天,已阻止通过 QQ 通道发图;请直接把 [表情: ' + caption + '] 原样写进回复,前端会自动配图'
+                : '当前是 Web 网页聊天,已阻止通过 QQ 通道发图;请先 search 获取候选,再把 [表情: 描述] 原样写进回复',
+            }
+          }
+          return { ok: false, message: '当前会话不是 QQ 聊天,已拒绝通过 QQ 通道发图' }
         }
         let absolute
         try {
@@ -885,16 +971,22 @@ export function registerSendMemeTool(ctx, memes, sendImage, urlPrefix = null, op
           return { ok: false, message: '未知路径: ' + path + ' —— 用 search 的候选 path' }
         }
         if (sendImage) {
-          // companionQq.sendImage 是 async：失败得到的是 rejected Promise，同步 try/catch 抓不到。
-          // 漏出去会被宿主的 unhandledRejection 判成 "fatal load failure"，直接把 DSH 进程退出。
+          // companionQq.sendImage 是 async：失败可能 reject，也可能 resolve { ok: false, error }。
           const sendFailed = (error) => ({ ok: false, message: '发送失败: ' + (error instanceof Error ? error.message : String(error)) })
-          const sentOk = () => ({ ok: true, message: '已发送表情包', path })
+          const handleResult = (res) => {
+            if (res === false || (res && typeof res === 'object' && 'ok' in res && !res.ok)) {
+              const reason = (res && typeof res === 'object' && (res.error || res.message))
+                ? String(res.error || res.message)
+                : '通道返回失败'
+              return { ok: false, message: '发送失败: ' + reason }
+            }
+            return { ok: true, message: '已发送表情包', path }
+          }
           try {
-            // 发回调用这个工具的那个 QQ 会话（私聊 / 群各是各的），找不到才退回最近活跃的聊天
-            const sessionId = exec && exec.agent && exec.agent.session ? String(exec.agent.session.id || '') : String((exec && exec.agent && exec.agent.id) || '')
+            // 传入当前会话 sessionId,由 companionQq 严格路由到对应 QQ 对端(非 QQ 会话直接拒绝)
             const sending = sendImage(absolute, undefined, sessionId ? { sessionId } : undefined)
-            if (sending && typeof sending.then === 'function') return Promise.resolve(sending).then(sentOk, sendFailed)
-            return sentOk()
+            if (sending && typeof sending.then === 'function') return Promise.resolve(sending).then(handleResult, sendFailed)
+            return handleResult(sending)
           } catch (error) {
             return sendFailed(error)
           }
@@ -905,10 +997,12 @@ export function registerSendMemeTool(ctx, memes, sendImage, urlPrefix = null, op
       // 这一轮来自 dsh-im 的 IM 渠道时,图片只能作为原生图片发出:
       // [表情: 描述] 标记只有 Web 前端会配图,IM 聊天里它只是一行方括号文字。
       // 所以候选要带上绝对路径,交给 dsh-im 的 dsh_im_return_file 投递。
-      const imChannel = !sendImage && imChannelOf ? imChannelOf(exec?.agent?.session) : null
+      const useQqChannel = sessionIsQq
+      const imChannel = !useQqChannel && imChannelOf ? imChannelOf(exec?.agent?.session) : null
       // 纯文字模式:Web/IM 都不发图;候选不带路径,免得模型顺手把 path 交给投递工具
-      const imMode = !textMode && !sendImage && !!imChannel
+      const imMode = !textMode && !useQqChannel && !!imChannel
       const imLabel = imMode ? (IM_CHANNEL_LABELS[imChannel] || 'IM') : ''
+      const useWebMarkup = !textMode && !useQqChannel && !imMode && hasWebChannel
 
       const captionOf = (m) => String(m.caption || m.file_name || '').slice(0, 80)
       /** 候选的绝对路径:IM 投递工具要的是磁盘路径,不能是图库内的相对路径/包前缀路径 */
@@ -929,7 +1023,7 @@ export function registerSendMemeTool(ctx, memes, sendImage, urlPrefix = null, op
         // IM 模式不要用 "[tag] caption" 的方括号样式:模型会照着把方括号抄进回复,
         // 而 IM 客户端只把方括号里的文字显示出来(用户看到的是 [无语死鱼脸] 之类)。
         if (imMode) return (i + 1) + '. path=' + absolutePathOf(m) + ' | 分类=' + m.tag + ' | 描述=' + caption
-        return webMode
+        return useWebMarkup
           ? (i + 1) + '. [表情: ' + caption + ']'
           : (i + 1) + '. path=' + m.path + ' | [' + m.tag + '] ' + caption
       })
@@ -939,7 +1033,7 @@ export function registerSendMemeTool(ctx, memes, sendImage, urlPrefix = null, op
         // 模型不会顺手把路径抄进回复。纯文字模式维持只给描述(路径会诱导投递工具)。
         if (textMode) return rows.map((m) => ({ tag: m.tag, caption: captionOf(m), library: libraryOf(m) }))
         if (imMode) return rows.map((m) => ({ path: absolutePathOf(m), tag: m.tag, caption: captionOf(m), library: libraryOf(m) }))
-        return webMode
+        return useWebMarkup
           ? rows.map((m) => ({ caption: captionOf(m), path: m.path, library: libraryOf(m) }))
           : rows.map((m) => ({ path: m.path, tag: m.tag, caption: m.caption, library: libraryOf(m) }))
       }
@@ -949,8 +1043,8 @@ export function registerSendMemeTool(ctx, memes, sendImage, urlPrefix = null, op
           (imMode
             ? '发图:把挑中的那一行 path 原样传给 dsh_im_return_file(path=...)——它会作为 ' + imLabel +
               ' 原生图片消息发出;不用等用户要求,现在就能主动发。回复正文只写普通文字:不要写 [表情: ...] 或 [任何描述] 这类方括号标记,不要写 markdown 图片或把本地路径贴进回复,也不用解释图片投递过程——图片会由渠道自己发出。'
-            : webMode
-              ? '发图:把下面某一行的 [表情: ...] 整段原样写进回复(描述抄候选原文,可加一两句文字,不要加网址)。候选 JSON 里的 path/library 只是出处信息,用户问「这图哪个库的/文件叫什么」可以引用;发图仍然只写 [表情: 描述],不要把路径贴进回复。'
+            : useWebMarkup
+              ? '发图:把下面某一行的 [表情: ...] 整段原样写进回复(描述抄候选原文,可加一两句文字,不要加网址,不要调用 action=send)。候选 JSON 里的 path/library 只是出处信息,用户问「这图哪个库的/文件叫什么」可以引用;发图仍然只写 [表情: 描述],不要把路径贴进回复。'
               : '用 send + path 发出。')
 
       // 关键词优先:有关键词就先精确搜(caption/关键词/图名),命中了直接给候选。
