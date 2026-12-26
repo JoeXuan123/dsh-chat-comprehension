@@ -1,9 +1,10 @@
+import { MAX_WECHAT_CONTEXT } from '../../worldSwitch.ts';
 import { conversationKey, speakerIdentity, type SpeakerIdentity } from './identity.ts';
 
 export interface ChannelImage { file: string; quality: 'original' | 'cached' | 'thumbnail' }
 export interface ChannelContextMessage { id: string; occurredAt: string; text: string; identity: SpeakerIdentity; image?: ChannelImage }
 
-export function channelContext(value: unknown, current: SpeakerIdentity, limit = 8): ChannelContextMessage[] {
+export function channelContext(value: unknown, current: SpeakerIdentity, limit = MAX_WECHAT_CONTEXT): ChannelContextMessage[] {
   if (value === undefined || (Array.isArray(value) && value.length === 0)) return [];
   if (current.conversationType !== 'group') throw new Error('Invalid group context');
   return contextMessages(value, current, limit);

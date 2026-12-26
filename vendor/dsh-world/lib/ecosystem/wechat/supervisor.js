@@ -25,10 +25,27 @@ export function createAdapterSupervisor(deps) {
     let exited = Promise.resolve();
     const killTree = deps.killTree ?? ((target) => {
         // The Windows venv launcher starts a child interpreter; killing only the launcher would leave it running.
-        if (process.platform === 'win32' && target.pid)
-            spawn('taskkill', ['/PID', String(target.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-        else
-            target.kill();
+        if (process.platform === 'win32' && target.pid) {
+            try {
+                const killer = spawn('taskkill', ['/PID', String(target.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+                killer.on('error', () => { try {
+                    target.kill();
+                }
+                catch { /* already gone */ } });
+            }
+            catch {
+                try {
+                    target.kill();
+                }
+                catch { /* already gone */ }
+            }
+        }
+        else {
+            try {
+                target.kill();
+            }
+            catch { /* already gone */ }
+        }
     });
     function fail(message) {
         error = message;
@@ -91,7 +108,7 @@ export function createAdapterSupervisor(deps) {
                 resolve();
             };
             current.once('exit', (code, signal) => finish(signal ? `signal ${signal}` : `code ${code}`, signal ? null : code));
-            current.once('error', cause => finish(`error ${String(cause)}`, null));
+            current.on('error', cause => finish(`error ${String(cause)}`, null));
         });
     }
     function schedule() {
@@ -113,7 +130,12 @@ export function createAdapterSupervisor(deps) {
         await Promise.race([exited, new Promise(resolve => { setTimeout(resolve, 5000).unref?.(); })]);
     }
     return {
-        start() { stopped = false; launch(); },
+        start() {
+            if (!stopped && (child || timer))
+                return;
+            stopped = false;
+            launch();
+        },
         /** The console's restart: also the way out of "a person must check" once the person has. */
         async restart() {
             if (stopped)

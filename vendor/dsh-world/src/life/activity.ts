@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve } from 'node:path';
+import { posix, win32 } from 'node:path';
 import type { ActivityRecord } from './types.ts';
 
 const shells = new Set(['pwsh', 'bash', 'powershell', 'shell']);
@@ -20,7 +20,8 @@ export function summarizeCall(tool: string, argumentsJson: string, roomDir: stri
   const args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
   if (shells.has(tool.toLowerCase())) return { summary: clip(typeof args.command === 'string' ? args.command : argumentsJson), outside: true };
   const paths = collectPaths(args, false, []);
-  const inside = (path: string) => { const rel = relative(roomDir, resolve(roomDir, path)); return rel === '' || (!/^\.\.(?:[\\/]|$)/.test(rel) && !isAbsolute(rel)); };
+  const pathOps = /^[A-Za-z]:[\\/]|^\\\\/.test(roomDir) ? win32 : posix;
+  const inside = (path: string) => { const rel = pathOps.relative(roomDir, pathOps.resolve(roomDir, path)); return rel === '' || (!/^\.\.(?:[\\/]|$)/.test(rel) && !pathOps.isAbsolute(rel)); };
   return { summary: clip(paths.length ? paths.join(', ') : argumentsJson), outside: paths.some(path => !inside(path)) };
 }
 

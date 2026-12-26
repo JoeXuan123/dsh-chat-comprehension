@@ -89,3 +89,15 @@ test('restarting a running adapter replaces it once, without a second automatic 
   assert.equal(supervisor.status().restarts, 1);
   await supervisor.stop();
 });
+
+test('calling start twice while active does not spawn duplicate children and repeated child errors do not crash', async t => {
+  const { supervisor, launches, children } = setup(t);
+  supervisor.start();
+  supervisor.start();
+  assert.equal(launches.length, 1);
+  assert.doesNotThrow(() => {
+    children[0]!.emit('error', new Error('ENOENT'));
+    children[0]!.emit('error', new Error('second error'));
+  });
+  await supervisor.stop();
+});

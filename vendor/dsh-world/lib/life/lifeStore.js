@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fchmodSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatLocalTime } from "../timeContext.js";
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -7,11 +7,13 @@ const renameAttempts = 10;
 const transientRename = new Set(['EPERM', 'EBUSY', 'EACCES']);
 function sleepSync(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
 /** Exported for tests only (injectable rename). On Windows a reader, indexer or antivirus can briefly lock the target, so a rename that fails with EPERM/EBUSY/EACCES is retried with a short backoff. */
-export function durableWrite(file, text, rename = renameSync) {
+export function durableWrite(file, text, rename = renameSync, mode) {
     const temporary = `${file}.${process.pid}.tmp`;
     try {
-        const fd = openSync(temporary, 'w');
+        const fd = mode === undefined ? openSync(temporary, 'w') : openSync(temporary, 'w', mode);
         try {
+            if (mode !== undefined && process.platform !== 'win32')
+                fchmodSync(fd, mode);
             writeFileSync(fd, text);
             fsyncSync(fd);
         }

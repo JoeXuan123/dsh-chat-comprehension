@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { durableWrite } from '../../life/lifeStore.ts';
@@ -50,8 +50,17 @@ export function findSnowlumaConsole(homeDir: string): { base: string; username?:
 export function createPanelSecrets(worldDir: string) {
   const file = join(worldDir, PANEL_FILE);
   let stored: PanelFile = {};
-  try { if (existsSync(file)) stored = JSON.parse(readFileSync(file, 'utf8')) as PanelFile; }
+  try {
+    if (existsSync(file)) {
+      if (process.platform !== 'win32') { try { chmodSync(file, 0o600); } catch { /* ignore */ } }
+      stored = JSON.parse(readFileSync(file, 'utf8')) as PanelFile;
+    }
+  }
   catch { stored = {}; }
+  const writePanel = (text: string): void => {
+    durableWrite(file, text, undefined, 0o600);
+    if (process.platform !== 'win32') chmodSync(file, 0o600);
+  };
   const read = (): { username: string; password: string } | undefined => {
     const password = stored.snowluma?.password;
     if (typeof password !== 'string' || password === '') return undefined;
@@ -61,11 +70,11 @@ export function createPanelSecrets(worldDir: string) {
     read,
     remember(username: string, password: string): void {
       stored = { ...stored, snowluma: { username: username.trim() || DEFAULT_USERNAME, password } };
-      durableWrite(file, JSON.stringify(stored, null, 2));
+      writePanel(JSON.stringify(stored, null, 2));
     },
     forget(): void {
       stored = {};
-      durableWrite(file, '{}');
+      writePanel('{}');
     },
   };
 }
@@ -122,13 +131,25 @@ export interface ConsoleDoors {
  * meant to run, and the token rides in the URL so it lands already logged in.
  */
 export function openInBrowser(url: string, spawnImpl: typeof spawn = spawn): { opened: true } | { error: string } {
+  let safeUrl = '';
   try {
+    if (typeof url !== 'string' || /[\r\n\0]/.test(url)) return { error: '打不开浏览器：无效的 URL' };
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { error: '打不开浏览器：只允许打开 http/https 地址' };
+    safeUrl = parsed.href;
+  } catch {
+    return { error: '打不开浏览器：无效的 URL' };
+  }
+  try {
+    let child: ReturnType<typeof spawn>;
     if (process.platform === 'win32') {
-      // The empty argument is the window title; without it `start` eats the first quoted word.
-      spawnImpl('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      // Avoid cmd.exe /c start which interprets &, |, ^, % metacharacters in URLs.
+      child = spawnImpl('rundll32.exe', ['url.dll,FileProtocolHandler', safeUrl], { detached: true, stdio: 'ignore', windowsHide: true });
     } else {
-      spawnImpl(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+      child = spawnImpl(process.platform === 'darwin' ? 'open' : 'xdg-open', [safeUrl], { detached: true, stdio: 'ignore' });
     }
+    if (child && typeof child.on === 'function') child.on('error', () => {});
+    if (child && typeof child.unref === 'function') child.unref();
     return { opened: true };
   } catch (error) {
     return { error: `打不开浏览器：${error instanceof Error ? error.message : String(error)}` };

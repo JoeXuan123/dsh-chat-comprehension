@@ -1,9 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import { CompactionEngine, type CompactionAgentContext, type CompactionResult, type CompactionTrigger, type ManualCompactAgentContext } from '@deepseek-ai/dsh-compaction';
-import type { CommandId } from '@deepseek-ai/dsh-commands/brand';
 import { type Message } from '@deepseek-ai/dsh-llm';
-import { type SessionSeq } from '@deepseek-ai/dsh-session';
+import type { SessionSeq } from '@deepseek-ai/dsh-session';
 import { type RegionAgent, type SummaryResult } from './compactionRegion.ts';
 import './hostContract.ts';
 interface SummaryAudit {
@@ -15,6 +14,7 @@ interface SummaryAudit {
     timeContext: string;
     replayedMessageIds: string[];
 }
+type CommandId = NonNullable<Parameters<CompactionEngine['compactNow']>[2]>;
 declare module '@deepseek-ai/dsh-session/types' {
     interface PluginRecordMap {
         'plugin:dsh-world/compaction-request': SummaryAudit;

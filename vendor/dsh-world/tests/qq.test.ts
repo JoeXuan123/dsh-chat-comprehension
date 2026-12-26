@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Readable } from 'node:stream';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { QQ_PREFIX, WRITE_HEADER, qqRoute } from '../src/ecosystem/qq/route.ts';
-import type { QqBridge } from '../src/ecosystem/qq/bridge.ts';
+import { createQqBridge, type QqBridge } from '../src/ecosystem/qq/bridge.ts';
 
 function request(method: string, path: string, options: { body?: unknown; headers?: Record<string, string> } = {}) {
   const text = options.body === undefined ? '' : JSON.stringify(options.body);
@@ -118,4 +121,24 @@ test('面板密码只走 POST，还得带 x-dsh-world 头；密码要是空的�
   assert.equal(ok.status, 200);
   assert.deepEqual(ok.body.snowluma, { url: 'http://127.0.0.1:5099/?token=abc' });
   assert.deepEqual(seen, ['admin:hunter2']);
+});
+
+test('non-owner peer is rejected with 403 on QQ routes', async () => {
+  let status = 0;
+  let body = '';
+  const res = { writeHead: (code: number) => { status = code; }, end: (text: string) => { body = text; }, setHeader: () => {}, getHeader: () => undefined, headersSent: false } as never;
+  await qqRoute(stub()).handler(request('GET', '/'), res, { principal: { kind: 'guest' } });
+  assert.equal(status, 403);
+  assert.deepEqual(JSON.parse(body), { error: 'forbidden' });
+});
+
+test('createQqBridge.start handles missing node binary spawn error without crashing Node', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'qq-bridge-spawn-err-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'src'), { recursive: true });
+  writeFileSync(join(dir, 'src', 'bridge.js'), '');
+  const bridge = createQqBridge({ dir, port: 1, nodePath: join(dir, 'no-such-node-binary') });
+  const result = await bridge.start();
+  assert.deepEqual(result, { started: false, reason: 'spawn-failed' });
+  assert.ok(bridge.faults().some(f => f.startsWith('start：')));
 });

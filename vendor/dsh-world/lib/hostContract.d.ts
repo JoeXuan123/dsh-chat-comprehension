@@ -1,4 +1,7 @@
 declare module '@deepseek-ai/dsh-llm' {
+    interface LlmRequestPurposeMap {
+        compaction: true;
+    }
     interface MessageSourceMap {
         'dsh-world-history': {
             kind: 'dsh-world-history';

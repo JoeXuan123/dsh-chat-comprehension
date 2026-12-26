@@ -5,12 +5,13 @@ import type {} from '@deepseek-ai/dsh-session';
 import { identityPrefix, speakerIdentity, type SpeakerIdentity } from '../shared/identity.ts';
 import { realTimers, type LifeTimers } from '../../life/alarmTimer.ts';
 import { channelContext, channelMedia, type ChannelContextMessage } from '../shared/context.ts';
+import { MAX_WECHAT_CONTEXT } from '../../worldSwitch.ts';
 import '../../hostContract.ts';
 
 export const WECHAT_REPLY_TIMEOUT_MS = 3 * 60_000;
 
 /** One home, serialized channel requests; each caller receives only its own final answer. */
-export function createWechatHome(deps: { ctx: Context; home(identity: SpeakerIdentity): Promise<Agent>; timers?: LifeTimers; images?(identity: SpeakerIdentity, context: ChannelContextMessage[]): Promise<ContentBlock[]> }) {
+export function createWechatHome(deps: { ctx: Context; home(identity: SpeakerIdentity): Promise<Agent>; timers?: LifeTimers; contextLimit?: () => number; images?(identity: SpeakerIdentity, context: ChannelContextMessage[]): Promise<ContentBlock[]> }) {
   const timers = deps.timers ?? realTimers;
   const cancellations = new Set<() => void>();
   let pending: Promise<unknown> = Promise.resolve();
@@ -20,7 +21,7 @@ export function createWechatHome(deps: { ctx: Context; home(identity: SpeakerIde
     if (stopped) return Promise.reject(new Error('WeChat module is stopped'));
     if (queued >= 32) return Promise.reject(new Error('WeChat request queue is full'));
     const identity = speakerIdentity(suppliedIdentity);
-    const context = channelContext(suppliedContext, identity);
+    const context = channelContext(suppliedContext, identity, deps.contextLimit?.() ?? MAX_WECHAT_CONTEXT);
     const media = channelMedia(suppliedMedia, identity);
     queued++;
     const result = pending.then(async () => {

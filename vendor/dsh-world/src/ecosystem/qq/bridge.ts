@@ -320,12 +320,26 @@ export function createQqBridge(options: QqBridgeOptions): QqBridge {
       // It already read the old baseUrl into memory — writing the file is not enough, it has to be restarted.
       await stop();
     }
-    const proc = spawn(nodePath, ['src/bridge.js'], { cwd: dir, detached: true, stdio: 'ignore', windowsHide: true });
+    let spawnError: unknown;
+    let proc: ReturnType<typeof spawn>;
+    try {
+      proc = spawn(nodePath, ['src/bridge.js'], { cwd: dir, detached: true, stdio: 'ignore', windowsHide: true });
+    } catch (error) {
+      note('start', error);
+      return { started: false, reason: 'spawn-failed' };
+    }
+    proc.on('error', error => {
+      spawnError = error;
+      if (child === proc) child = undefined;
+      note('start', error);
+    });
     proc.unref();
     child = proc;
     const deadline = Date.now() + START_WAIT_MS;
     while (Date.now() < deadline) {
+      if (spawnError !== undefined) return { started: false, reason: 'spawn-failed' };
       await sleep(600);
+      if (spawnError !== undefined) return { started: false, reason: 'spawn-failed' };
       if (await ping()) {
         clear('start');
         return { started: true };

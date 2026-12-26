@@ -36,6 +36,7 @@ export declare function createLifeRuntime(deps: LifeDeps): {
     checkAlarm: () => string;
     cancelAlarm: () => string;
     deliver: () => Promise<void>;
+    reattachAll: () => void;
     snapshot: () => {
         homeSessionId: string | undefined;
         alarm: Alarm | undefined;

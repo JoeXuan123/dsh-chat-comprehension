@@ -1,7 +1,15 @@
+var __rewriteRelativeImportExtension = (this && this.__rewriteRelativeImportExtension) || function (path, preserveJsx) {
+    if (typeof path === "string" && /^\.\.?\//.test(path)) {
+        return path.replace(/\.(tsx)$|((?:\.d)?)((?:\.[^./]+?)?)\.([cm]?)ts$/i, function (m, tsx, d, ext, cm) {
+            return tsx ? preserveJsx ? ".jsx" : ".js" : d && (!ext || !cm) ? m : (d + ext + "." + cm.toLowerCase() + "js");
+        });
+    }
+    return path;
+};
 import z from '@deepseek-ai/schemastery';
 import { CompactionEngine, ManualCompactionError, isCompactCheckpointSource } from '@deepseek-ai/dsh-compaction';
 import { BlockAssembler, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { appendPluginRecord } from '@deepseek-ai/dsh-session';
+import * as sessionMod from '@deepseek-ai/dsh-session';
 import { visibleText } from "./archive.js";
 import { assertNoActiveCompaction, compactSurfaceRegion, selectWholeRange } from "./compactionRegion.js";
 import { formatTimeContext } from "./timeContext.js";
@@ -18,6 +26,14 @@ const leadEcho = /^以下是此前交流的摘要[^：:]{0,40}[：:]\s*/;
 const checkpointLead = '以下是此前交流的摘要，工具调用过程已省略；请把它当作已知背景，直接接着当前对话继续：';
 // Re-injected after every successful compaction by the memory runtime; replayed only as cacheable prefix.
 const injectedSources = new Set(['time-context', 'dsh-world-history']);
+let appendPluginRecordFn = sessionMod.appendPluginRecord;
+async function writePluginRecord(session, type, data) {
+    if (!appendPluginRecordFn) {
+        const storeMod = await import(__rewriteRelativeImportExtension('@deepseek-ai/dsh-session-store'));
+        appendPluginRecordFn = storeMod.appendPluginRecord;
+    }
+    return appendPluginRecordFn(session, type, data);
+}
 /**
  * The compacted span exactly as the conversation request sent it, minus every
  * tool call and tool result, so the summary request shares the longest possible
@@ -249,7 +265,7 @@ export default class ToolFreeCompaction extends CompactionEngine {
         const system = head?.type === 'system/message' ? session.deriveEventMessage(head) : null;
         const header = session.requestHeader();
         const timeContext = formatTimeContext(new Date(), this.timeZone);
-        appendPluginRecord(session, 'plugin:dsh-world/compaction-request', { policyVersion: 2, provider, model, maxTokens, instruction: summaryInstruction, timeContext, replayedMessageIds: replayed.map(message => message.id) });
+        await writePluginRecord(session, 'plugin:dsh-world/compaction-request', { policyVersion: 2, provider, model, maxTokens, instruction: summaryInstruction, timeContext, replayedMessageIds: replayed.map(message => message.id) });
         await this.ctx.sessions.flush(session);
         const request = [
             ...(system ? [system] : []), ...replayed,

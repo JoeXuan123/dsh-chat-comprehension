@@ -39,6 +39,34 @@ class AdapterTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             messageKey({**row, 'shard': ''})
 
+    def test_long_incoming_message_is_clipped_without_crashing_watch(self):
+        long_row = dict(local_id=9, shard='m.db', sort_seq=20, type='文本', sender_username='wxid_friend', content='长' * 2500)
+        message = normalizeMessage(long_row, 'wxid_friend', 'wxid_bot')
+        self.assertIsNotNone(message)
+        self.assertLessEqual(len(message['text']), 2000)
+        self.assertIn('已截断', message['text'])
+        class Database:
+            def get_messages(self, user, limit, offset=0):
+                return [long_row][offset:offset+limit]
+        seen = []
+        with tempfile.TemporaryDirectory() as directory:
+            store = MessageStore(Path(directory) / 'state.sqlite')
+            store.baseline('wxid_friend', 19)
+            def ask(_file, msg):
+                seen.append(msg['text'])
+                return dict(text='ok')
+            def poll(_config):
+                if store.cursor('wxid_friend') >= 20:
+                    raise StopIteration('done')
+                return None
+            with self.assertRaises(StopIteration):
+                watch(dict(chats=[dict(id='wxid_friend', name='friend')], selfId='wxid_bot', moduleFile='unused', pollSeconds=0.01), Database(), store, lambda *_: None, ask=ask, report=lambda *_: None, poll=poll)
+            self.assertEqual(len(seen), 1)
+            self.assertLessEqual(len(seen[0]), 2000)
+            self.assertTrue(store.seen('wxid_friend', 'm.db:9'))
+            self.assertEqual(store.cursor('wxid_friend'), 20)
+            store.close()
+
     def test_pagination_keeps_messages_with_equal_sequence_across_pages(self):
         class Database:
             def get_messages(self, user, limit, offset=0):

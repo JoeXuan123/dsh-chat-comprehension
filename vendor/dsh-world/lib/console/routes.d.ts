@@ -53,5 +53,5 @@ export declare function handleConsole(sources: ConsoleSources, actions: ConsoleA
 export declare function consoleRoute(sources: ConsoleSources, actions: ConsoleActions, allowedHosts?: readonly string[]): {
     kind: "prefix";
     path: string;
-    handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void>;
 };

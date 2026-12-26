@@ -288,12 +288,9 @@ export function createLifeRuntime(deps) {
     const isWorldOrHome = (session) => isOrdinary(session) && (session.id === state.homeSessionId || belongsToWorld(session, config));
     const attach = (agent) => { if (!stopped && isWorldOrHome(agent.session))
         tools.attach(agent); };
-    const reattachAll = () => {
-        if (stopped)
-            return;
-        for (const agent of ctx.agents.list())
-            attach(agent);
-    };
+    const reattachAll = () => { if (stopped)
+        return; for (const agent of ctx.agents.list())
+        attach(agent); };
     const home = createHome({
         host, roomDir: options.roomDir, agentPreset: config.agentPreset, title: homeTitle(names), roomTitle: roomTitle(names), faults, logger: ctx.logger,
         current: () => state.homeSessionId,

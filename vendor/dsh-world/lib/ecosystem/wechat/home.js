@@ -2,6 +2,7 @@ import { createUserMessage, lastAssistantStreamChunk } from '@deepseek-ai/dsh-ll
 import { identityPrefix, speakerIdentity } from "../shared/identity.js";
 import { realTimers } from "../../life/alarmTimer.js";
 import { channelContext, channelMedia } from "../shared/context.js";
+import { MAX_WECHAT_CONTEXT } from "../../worldSwitch.js";
 import "../../hostContract.js";
 export const WECHAT_REPLY_TIMEOUT_MS = 3 * 60_000;
 /** One home, serialized channel requests; each caller receives only its own final answer. */
@@ -17,7 +18,7 @@ export function createWechatHome(deps) {
         if (queued >= 32)
             return Promise.reject(new Error('WeChat request queue is full'));
         const identity = speakerIdentity(suppliedIdentity);
-        const context = channelContext(suppliedContext, identity);
+        const context = channelContext(suppliedContext, identity, deps.contextLimit?.() ?? MAX_WECHAT_CONTEXT);
         const media = channelMedia(suppliedMedia, identity);
         queued++;
         const result = pending.then(async () => {

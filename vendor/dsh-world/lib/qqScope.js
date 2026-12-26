@@ -1,11 +1,4 @@
 import { readFileSync, statSync } from 'node:fs';
-/**
- * QQ 作用域的会话清单（dsh-agent-md 写、这里读）。
- *
- * v2（2026-11-08）：按 QQ 聊天分组 —— `{ version: 2, peers: { <peerKey>: { current, sessions } } }`。
- * 私聊和每个群各是一组：每组的 current 只读到**本组** sessions 的记忆，互不串。
- * v1（`{ current, sessions }`）照旧能读，当成一组 `legacy`。
- */
 const empty = (file) => ({ file, mtime: -1, groups: new Map(), bySession: new Map(), currents: new Set(), all: new Set() });
 let cache = empty('');
 const ids = (list) => (Array.isArray(list) ? list.filter((id) => typeof id === 'string' && id !== '') : []);
@@ -21,9 +14,10 @@ function snapshot(file) {
         next.mtime = info.mtimeMs;
         const add = (peer, current, sessions) => {
             const set = new Set(ids(sessions));
-            if (typeof current === 'string' && current !== '')
-                set.add(current);
-            const group = { peer, current: typeof current === 'string' ? current : '', sessions: set };
+            const cur = typeof current === 'string' ? current : '';
+            if (cur !== '')
+                set.add(cur);
+            const group = { peer, current: cur, sessions: set };
             next.groups.set(peer, group);
             for (const id of set) {
                 next.all.add(id);
@@ -36,9 +30,12 @@ function snapshot(file) {
             }
         };
         if (raw && typeof raw.peers === 'object' && raw.peers !== null) {
-            for (const [peer, row] of Object.entries(raw.peers))
-                if (row && typeof row === 'object')
-                    add(peer, row.current, row.sessions);
+            for (const [peer, row] of Object.entries(raw.peers)) {
+                if (row && typeof row === 'object') {
+                    const entry = row;
+                    add(peer, entry.current, entry.sessions);
+                }
+            }
         }
         else if (raw && typeof raw === 'object') {
             add('legacy', raw.current, raw.sessions);

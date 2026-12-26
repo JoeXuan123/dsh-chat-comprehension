@@ -5,6 +5,12 @@ import type { ArchiveStore } from './store.ts';
 import type { WorldConfig } from './types.ts';
 export type { WorldPromptSource } from './promptSection.ts';
 /**
+ * Resolves a per-peer readable memory mirror filename so every QQ chat (each DM friend and each group)
+ * writes its own file instead of multiple DM friends overwriting one shared `qq-memory.md`.
+ * Legacy v1 entries (empty peer or `'legacy'`) keep `baseFile`.
+ */
+export declare function qqMirrorFileFor(baseFile: string, peer: string): string;
+/**
  * The memory line: her conversations are archived as they happen, and every world session gets a memory
  * block of the newest turns at its start and after each successful compaction, never in between, so it stays
  * inside the provider-cached prefix. `home` archives the current home; `workspace` uses host membership. The memory block still

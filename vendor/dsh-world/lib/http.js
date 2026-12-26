@@ -9,7 +9,10 @@ export async function readBody(req, limit) {
         if (size <= limit)
             chunks.push(buffer);
         else if (size > maxDrain) {
-            try { req.destroy(); } catch {}
+            try {
+                req.destroy();
+            }
+            catch { /* ignore */ }
             return undefined;
         }
     }
@@ -19,7 +22,8 @@ export async function readBody(req, limit) {
 export function isOwnerPeer(peer) {
     if (!peer || typeof peer !== 'object')
         return true;
-    const kind = peer.principal && typeof peer.principal.kind === 'string' ? peer.principal.kind : '';
+    const principal = peer.principal;
+    const kind = principal && typeof principal.kind === 'string' ? principal.kind : '';
     return kind === '' || kind === 'owner';
 }
 /** The parsed JSON object of a body, or undefined when it is not one. */

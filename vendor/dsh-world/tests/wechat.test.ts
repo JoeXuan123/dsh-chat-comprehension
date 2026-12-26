@@ -25,7 +25,9 @@ const identity = { channel: 'wechat', accountId: 'wxid_bot', conversationType: '
 test('group context preserves sender IDs without accepting another conversation or becoming a fresh user request', async t => {
   const previous = { id: 'm.db:1', occurredAt: '2026-10-25T00:00:00Z', identity: { ...identity, speakerId: 'wechat:dad', speakerName: '爸爸' }, text: '前一句' };
   assert.throws(() => channelContext([{ ...previous, identity: { ...identity, conversationId: 'other@chatroom' } }], identity));
-  assert.throws(() => channelContext(Array.from({ length: 9 }, () => previous), identity));
+  assert.doesNotThrow(() => channelContext(Array.from({ length: 20 }, (_, i) => ({ ...previous, id: `m.db:${i + 1}` })), identity));
+  assert.throws(() => channelContext(Array.from({ length: 21 }, (_, i) => ({ ...previous, id: `m.db:${i + 1}` })), identity));
+  assert.throws(() => channelContext(Array.from({ length: 9 }, (_, i) => ({ ...previous, id: `m.db:${i + 1}` })), identity, 8));
   const requests: GenerateOptions[] = [];
   const { ctx, cleanup } = await hostFixture(t, request => { requests.push(request); return textResponse('群回复'); });
   const agent = (await ctx.agents.create({ sessionId: SessionId('group'), agentOptions: { provider: 'test', model: 'test' } })).agent;
@@ -251,4 +253,33 @@ test('the independent WeChat endpoint authenticates and validates before enterin
   assert.equal((await request({ text: 'hello', identity })).status, 503);
   await writeFile(file, JSON.stringify({ token: 'newer-module' }));
   channel.stop(); assert.equal(existsSync(file), true);
+});
+
+test('WeChat endpoint accepts 9 to 20 group context messages when configured up to 20 without returning 503', async t => {
+  const requests: GenerateOptions[] = [];
+  const { ctx, root, cleanup } = await hostFixture(t, request => { requests.push(request); return textResponse('收到全部上下文'); });
+  const agent = (await ctx.agents.create({ sessionId: SessionId('group-ctx-20'), agentOptions: { provider: 'test', model: 'test' } })).agent;
+  const file = join(root, 'wechat.json');
+  const channel = createWechatModule({ ctx, file, home: async () => agent, origin: () => 'http://127.0.0.1:1', allowedHosts: [], settings: () => ({ contextMessages: 20, bufferSeconds: 3 }) });
+  channel.start(); cleanup.push(channel.stop);
+  const { token, path } = JSON.parse(await readFile(file, 'utf8'));
+  const server = createServer((req, res) => { void channel.route.handler(req, res); });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  cleanup.push(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const address = server.address(); assert.ok(address && typeof address === 'object');
+  const context20 = Array.from({ length: 20 }, (_, i) => ({
+    id: `m.db:${i + 1}`,
+    occurredAt: `2026-10-25T00:00:${String(i).padStart(2, '0')}Z`,
+    identity: { ...identity, speakerId: 'wechat:dad', speakerName: '爸爸' },
+    text: `第${i + 1}条`,
+  }));
+  const res = await fetch(`http://127.0.0.1:${address.port}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-dsh-world-token': token },
+    body: JSON.stringify({ text: '@她 总结一下', identity, context: context20 }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).text, '收到全部上下文');
+  const injected = JSON.stringify(requests[0]!.messages.find(m => m.source?.kind === 'dsh-world-channel-context'));
+  assert.match(injected, /第20条/);
 });

@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { jsonObject, knownHost, readBody, sendJson, type JsonResult } from '../../http.ts';
+import { isOwnerPeer, jsonObject, knownHost, readBody, sendJson, type JsonResult } from '../../http.ts';
 import { HomeUnavailable, type Bridge } from './bridge.ts';
 
 export const BRIDGE_PATH = '/dsh-world/bridge/say';
@@ -26,9 +26,12 @@ async function handleSay(bridge: Bridge | undefined, req: IncomingMessage, allow
 export function bridgeRoute(bridge: () => Bridge | undefined, allowedHosts: readonly string[] = []) {
   return {
     kind: 'exact' as const, path: BRIDGE_PATH,
-    handler: async (req: IncomingMessage, res: ServerResponse) => {
+    handler: async (req: IncomingMessage, res: ServerResponse, peer?: unknown) => {
       let result: JsonResult;
-      try { result = await handleSay(bridge(), req, allowedHosts); } catch { result = { status: 500, body: { error: 'internal error' } }; }
+      try {
+        if (!isOwnerPeer(peer)) result = { status: 403, body: { error: 'forbidden' } };
+        else result = await handleSay(bridge(), req, allowedHosts);
+      } catch { result = { status: 500, body: { error: 'internal error' } }; }
       sendJson(res, result);
     },
   };

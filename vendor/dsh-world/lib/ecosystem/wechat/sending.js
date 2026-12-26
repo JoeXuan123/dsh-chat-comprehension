@@ -17,7 +17,17 @@ export function createWechatSending(deps) {
     let accountId;
     let chats = [];
     let stopped = false;
+    let closed = false;
+    let stopping;
     const pending = new Set();
+    const active = new Set();
+    const trackActive = (run) => {
+        const job = run();
+        const settled = job.then(() => { }, () => { });
+        active.add(settled);
+        void settled.finally(() => active.delete(settled));
+        return job;
+    };
     const rowOf = (id) => db.prepare('SELECT * FROM jobs WHERE id=? LIMIT 1').get(id);
     function transaction(run) {
         db.exec('BEGIN IMMEDIATE');
@@ -32,7 +42,7 @@ export function createWechatSending(deps) {
         }
     }
     async function release(sessionId, event, turn) {
-        if (event.type !== 'user/message' || event.data.source.kind !== 'dsh-world-wechat-outgoing')
+        if (stopped || closed || event.type !== 'user/message' || event.data.source.kind !== 'dsh-world-wechat-outgoing')
             return;
         const id = conversationRecordId(deps.worldId, sessionId, event.data.id);
         const row = rowOf(id);
@@ -47,20 +57,29 @@ export function createWechatSending(deps) {
         const recorded = await deps.record?.({ sessionId, messageId: event.data.id, seq: event.seq, turn, time: event.time, identity, messages });
         if (recorded && recorded !== id)
             throw new Error('微信发送记录 ID 不一致');
+        if (closed)
+            return;
         db.prepare("UPDATE jobs SET status='queued' WHERE id=? AND status='staged'").run(id);
     }
     async function ready(session, event) {
         await deps.ctx.sessions.flush(session);
+        if (stopped || closed)
+            return;
         const turn = session.snapshotEvents().findLast(item => item.type === 'turn/start' && item.seq < event.seq);
         if (turn?.type !== 'turn/start')
             throw new Error('微信发送记录缺少来源轮次');
         await release(session.id, event, turn.data.turn);
     }
     const dispose = deps.ctx.on('session/event', (session, event) => {
-        if (stopped || event.type !== 'user/message' || event.data.source.kind !== 'dsh-world-wechat-outgoing')
+        if (stopped || closed || event.type !== 'user/message' || event.data.source.kind !== 'dsh-world-wechat-outgoing')
             return;
         const job = Promise.resolve().then(() => ready(session, event)).catch(error => {
-            db.prepare("UPDATE jobs SET status='failed',error=? WHERE id=? AND status='staged'").run(String(error), conversationRecordId(deps.worldId, session.id, event.data.id));
+            if (!closed) {
+                try {
+                    db.prepare("UPDATE jobs SET status='failed',error=? WHERE id=? AND status='staged'").run(String(error), conversationRecordId(deps.worldId, session.id, event.data.id));
+                }
+                catch { /* database already closed */ }
+            }
             deps.ctx.logger.error(error);
         }).finally(() => pending.delete(job));
         pending.add(job);
@@ -70,17 +89,21 @@ export function createWechatSending(deps) {
     async function recover() {
         await settle();
         let after = '';
-        while (true) {
+        while (!stopped && !closed) {
             const rows = db.prepare("SELECT * FROM jobs WHERE status='staged' AND id>? ORDER BY id LIMIT 50").all(after);
             if (!rows.length)
                 return;
             for (const row of rows) {
+                if (stopped || closed)
+                    return;
                 after = row.id;
                 const live = deps.ctx.sessions.get(SessionId(row.sessionId));
                 if (deps.ctx.agents.get(SessionId(row.sessionId))?.status === 'running')
                     continue;
                 if (live)
                     await deps.ctx.sessions.flush(live);
+                if (stopped || closed)
+                    return;
                 const handle = await deps.ctx.sessionPersistence.open(SessionId(row.sessionId), 'read');
                 try {
                     let next = 0, found = false, turn = 0;
@@ -101,7 +124,7 @@ export function createWechatSending(deps) {
                             break;
                         next = events.at(-1).seq + 1;
                     }
-                    if (!found)
+                    if (!found && !closed)
                         db.prepare("UPDATE jobs SET status='failed',error='发送内容尚未写入会话，未发送' WHERE id=?").run(row.id);
                 }
                 finally {
@@ -121,7 +144,7 @@ export function createWechatSending(deps) {
                 return JSON.stringify({ accountId, chats: chats.slice(offset, offset + limit).map(chat => ({ chatId: chat.id, name: chat.name, type: chat.id.endsWith('@chatroom') ? 'group' : 'private' })), hasMore: offset + limit < chats.length });
             },
         }), wechatSendTool(async (chatId, messages, context) => {
-            if (stopped || !accountId)
+            if (stopped || closed || !accountId)
                 throw new Error('微信适配器尚未连接，未安排发送');
             const boundAccount = accountId;
             const chat = chats.find(chat => chat.id === chatId);
@@ -141,7 +164,7 @@ export function createWechatSending(deps) {
             name: 'wechat_delivery', description: '按 wechat_send 返回的 ID 查询排队或发送结果。sent 只代表微信服务器已确认发送，不代表对方已读；uncertain 不得自动重发。',
             parameters: { id: { type: 'string', required: true } }, output,
             execute: async ({ id }) => {
-                if (stopped)
+                if (stopped || closed)
                     throw new Error('微信模块已停止');
                 if (!/^[a-f0-9]{64}$/.test(id))
                     throw new Error('无效的发送 ID');
@@ -156,61 +179,106 @@ export function createWechatSending(deps) {
         tools,
         /** Bound account, chats the adapter reported, and jobs waiting to go out or needing a human check. */
         status() {
+            if (stopped || closed)
+                return { accountId: accountId ?? null, chats: chats.length, pending: 0, uncertain: 0 };
             const count = (...states) => db.prepare(`SELECT COUNT(*) AS n FROM jobs WHERE status IN (${states.map(() => '?').join(',')})`).get(...states).n;
             return { accountId: accountId ?? null, chats: chats.length, pending: count('staged', 'queued', 'claimed'), uncertain: count('uncertain') };
         },
-        async poll(value) {
-            if (!value || typeof value !== 'object' || Array.isArray(value))
-                throw new Error('无效的适配器绑定');
-            const input = value;
-            speakerIdentity({ channel: 'wechat', accountId: input.accountId, speakerId: `wechat:${input.accountId}`, conversationId: 'binding' });
-            if (!Array.isArray(input.chats) || !input.chats.length || input.chats.length > 1000)
-                throw new Error('无效的目标列表');
-            const targets = input.chats.map((value) => {
+        poll(value) {
+            return trackActive(async () => {
+                if (stopped || closed)
+                    throw new Error('微信模块已停止');
                 if (!value || typeof value !== 'object' || Array.isArray(value))
-                    throw new Error('无效的聊天');
-                const chat = value;
-                speakerIdentity({ channel: 'wechat', accountId: input.accountId, speakerId: `wechat:${input.accountId}`, conversationId: chat.id, conversationName: chat.name });
-                if (typeof chat.name !== 'string' || !chat.name.trim())
-                    throw new Error('聊天缺少名称');
-                return { id: chat.id, name: chat.name };
-            });
-            if (new Set(targets.map(chat => chat.id)).size !== targets.length)
-                throw new Error('聊天 ID 不能重复');
-            transaction(() => {
-                const previous = db.prepare('SELECT accountId FROM binding LIMIT 1').get()?.accountId;
-                if (previous && previous !== input.accountId)
-                    throw new Error('微信发送队列已绑定其他账号，拒绝切换');
-                db.prepare('INSERT OR IGNORE INTO binding VALUES (?)').run(input.accountId);
-            });
-            accountId = input.accountId;
-            chats = targets;
-            await recover();
-            return transaction(() => {
-                const row = db.prepare("SELECT * FROM jobs WHERE status IN ('claimed','queued') ORDER BY CASE status WHEN 'claimed' THEN 0 ELSE 1 END,rowid LIMIT 1").get();
-                if (!row)
-                    return;
-                const job = JSON.parse(row.body);
-                if (job.accountId !== accountId || !chats.some(chat => chat.id === job.chatId))
-                    throw new Error('待发送任务的账号或聊天已不在配置中，需人工核对');
-                db.prepare("UPDATE jobs SET status='claimed' WHERE id=?").run(job.id);
-                return job;
+                    throw new Error('无效的适配器绑定');
+                const input = value;
+                speakerIdentity({ channel: 'wechat', accountId: input.accountId, speakerId: `wechat:${input.accountId}`, conversationId: 'binding' });
+                if (!Array.isArray(input.chats) || !input.chats.length || input.chats.length > 1000)
+                    throw new Error('无效的目标列表');
+                const targets = input.chats.map((value) => {
+                    if (!value || typeof value !== 'object' || Array.isArray(value))
+                        throw new Error('无效的聊天');
+                    const chat = value;
+                    speakerIdentity({ channel: 'wechat', accountId: input.accountId, speakerId: `wechat:${input.accountId}`, conversationId: chat.id, conversationName: chat.name });
+                    if (typeof chat.name !== 'string' || !chat.name.trim())
+                        throw new Error('聊天缺少名称');
+                    return { id: chat.id, name: chat.name };
+                });
+                if (new Set(targets.map(chat => chat.id)).size !== targets.length)
+                    throw new Error('聊天 ID 不能重复');
+                transaction(() => {
+                    const previous = db.prepare('SELECT accountId FROM binding LIMIT 1').get()?.accountId;
+                    if (previous && previous !== input.accountId)
+                        throw new Error('微信发送队列已绑定其他账号，拒绝切换');
+                    db.prepare('INSERT OR IGNORE INTO binding VALUES (?)').run(input.accountId);
+                });
+                accountId = input.accountId;
+                chats = targets;
+                await recover();
+                if (stopped || closed)
+                    throw new Error('微信模块已停止');
+                const staleReceipts = [];
+                const claimed = transaction(() => {
+                    const rows = db.prepare("SELECT * FROM jobs WHERE status IN ('claimed','queued') ORDER BY CASE status WHEN 'claimed' THEN 0 ELSE 1 END,rowid").all();
+                    for (const row of rows) {
+                        const job = JSON.parse(row.body);
+                        if (job.accountId !== accountId)
+                            throw new Error('待发送任务的账号已不在配置中，需人工核对');
+                        if (!chats.some(chat => chat.id === job.chatId)) {
+                            // Unconfigured chat must not head-of-line block active chats: queued jobs were never sent so fail them;
+                            // previously claimed jobs may have partially gone out, so mark uncertain for human review.
+                            const nextStatus = row.status === 'claimed' ? 'uncertain' : 'failed';
+                            const reason = row.status === 'claimed' ? '待发送任务的聊天已不在配置中，需人工核对' : '待发送任务的聊天已不在配置中，未发送';
+                            db.prepare('UPDATE jobs SET status=?,error=? WHERE id=?').run(nextStatus, reason, job.id);
+                            staleReceipts.push({ id: job.id, confirmed: row.confirmed, status: nextStatus });
+                            deps.ctx.logger.warn(`dsh-world WeChat outbox skipped unconfigured chat ${job.chatId} for job ${job.id} (${nextStatus})`);
+                            continue;
+                        }
+                        db.prepare("UPDATE jobs SET status='claimed' WHERE id=?").run(job.id);
+                        return job;
+                    }
+                    return undefined;
+                });
+                for (const stale of staleReceipts) {
+                    try {
+                        await deps.receipt?.(stale);
+                    }
+                    catch (error) {
+                        deps.ctx.logger.warn('dsh-world WeChat stale receipt failed:', error);
+                    }
+                }
+                return claimed;
             });
         },
-        async receipt(receipt) {
-            const row = rowOf(receipt.id);
-            if (!row && !deps.receipt)
-                throw new Error('回执存储不可用');
-            if (row) {
-                const job = JSON.parse(row.body);
-                if (!['claimed', 'sent', 'uncertain', 'failed'].includes(row.status) || receipt.confirmed < row.confirmed || receipt.confirmed > job.messages.length || (receipt.status === 'sent') !== (receipt.confirmed === job.messages.length) || (receipt.status === 'failed' && receipt.confirmed !== 0) || (row.status === 'sent' && receipt.status !== 'sent'))
-                    throw new Error('无效或过时的微信回执');
-            }
-            await deps.receipt?.(receipt);
-            if (row)
-                transaction(() => db.prepare('UPDATE jobs SET status=?,confirmed=? WHERE id=?').run(receipt.status, receipt.confirmed, receipt.id));
+        receipt(receipt) {
+            return trackActive(async () => {
+                if (stopped || closed)
+                    throw new Error('微信模块已停止');
+                const row = rowOf(receipt.id);
+                if (!row && !deps.receipt)
+                    throw new Error('回执存储不可用');
+                if (row) {
+                    const job = JSON.parse(row.body);
+                    if (!['claimed', 'sent', 'uncertain', 'failed'].includes(row.status) || receipt.confirmed < row.confirmed || receipt.confirmed > job.messages.length || (receipt.status === 'sent') !== (receipt.confirmed === job.messages.length) || (receipt.status === 'failed' && receipt.confirmed !== 0) || (row.status === 'sent' && receipt.status !== 'sent'))
+                        throw new Error('无效或过时的微信回执');
+                }
+                await deps.receipt?.(receipt);
+                if (row && !closed)
+                    transaction(() => db.prepare('UPDATE jobs SET status=?,confirmed=? WHERE id=?').run(receipt.status, receipt.confirmed, receipt.id));
+            });
         },
-        async stop() { if (stopped)
-            return; stopped = true; dispose(); await settle(); db.close(); },
+        stop() {
+            if (stopping)
+                return stopping;
+            stopped = true;
+            dispose();
+            return stopping = (async () => {
+                while (pending.size || active.size)
+                    await Promise.all([...pending, ...active]);
+                if (!closed) {
+                    closed = true;
+                    db.close();
+                }
+            })();
+        },
     };
 }

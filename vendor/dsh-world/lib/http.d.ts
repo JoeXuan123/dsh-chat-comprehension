@@ -4,8 +4,10 @@ export interface JsonResult {
     body: unknown;
     headers?: Record<string, string>;
 }
-/** The request body as text, or undefined past `limit` bytes (still drained, so the client sees the answer). */
+/** The request body as text, or undefined past `limit` bytes (drains up to 4x limit before destroying). */
 export declare function readBody(req: IncomingMessage, limit: number): Promise<string | undefined>;
+/** DSH 0.3.0+ passes `peer` with `principal.kind`; DSH 0.2.x leaves `peer` undefined (local-only). */
+export declare function isOwnerPeer(peer?: unknown): boolean;
 /** The parsed JSON object of a body, or undefined when it is not one. */
 export declare function jsonObject(raw: string | undefined): Record<string, unknown> | undefined;
 /** JSON, never cached, no CORS headers. */

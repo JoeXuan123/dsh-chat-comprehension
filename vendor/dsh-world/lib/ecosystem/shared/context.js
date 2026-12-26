@@ -1,5 +1,6 @@
+import { MAX_WECHAT_CONTEXT } from "../../worldSwitch.js";
 import { conversationKey, speakerIdentity } from "./identity.js";
-export function channelContext(value, current, limit = 8) {
+export function channelContext(value, current, limit = MAX_WECHAT_CONTEXT) {
     if (value === undefined || (Array.isArray(value) && value.length === 0))
         return [];
     if (current.conversationType !== 'group')

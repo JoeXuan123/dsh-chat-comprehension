@@ -33,12 +33,12 @@ test('the toast script caps the title at 64 and the body at 500 code points', ()
   const [, short] = decodeXml(toastScript('app', 'a', 'b'.repeat(500)));
   assert.ok(!short!.includes('…'));
 });
-test('windowsToast rejects with the stderr reason on a non-zero exit', { skip: process.platform !== 'win32' }, async () => {
+test('windowsToast rejects with the stderr reason on a non-zero exit', async () => {
   const toast = windowsToast('app', fakeSpawn(child => { child.stderr.emit('data', 'boom happened\n'); child.emit('close', 1); }));
   await assert.rejects(toast('t', 'b'), { message: 'powershell 退出码 1：boom happened' });
   await windowsToast('app', fakeSpawn(child => child.emit('close', 0)))('t', 'b');
 });
-test('windowsToast gives up on a child that never exits', { skip: process.platform !== 'win32' }, async () => {
+test('windowsToast gives up on a child that never exits', async () => {
   let killed = false;
   const spawnImpl = ((..._args: unknown[]) => Object.assign(new EventEmitter(), { stderr: new EventEmitter(), kill() { killed = true; } })) as never;
   await assert.rejects(windowsToast('app', spawnImpl, 20)('t', 'b'), { message: '系统通知超时（10 秒）' });

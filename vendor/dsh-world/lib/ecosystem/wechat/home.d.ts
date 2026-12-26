@@ -11,6 +11,7 @@ export declare function createWechatHome(deps: {
     ctx: Context;
     home(identity: SpeakerIdentity): Promise<Agent>;
     timers?: LifeTimers;
+    contextLimit?: () => number;
     images?(identity: SpeakerIdentity, context: ChannelContextMessage[]): Promise<ContentBlock[]>;
 }): {
     ask: (text: string, suppliedIdentity: SpeakerIdentity, suppliedContext?: ChannelContextMessage[], suppliedMedia?: ChannelContextMessage[]) => Promise<{

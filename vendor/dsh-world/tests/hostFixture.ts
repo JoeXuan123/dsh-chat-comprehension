@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { Context } from '@deepseek-ai/cordis';
 import Agents from '@deepseek-ai/dsh-agent';
 import Loop from '@deepseek-ai/dsh-agent-loop';
-import Sessions from '@deepseek-ai/dsh-session';
+import * as sessionMod from '@deepseek-ai/dsh-session';
 import Projections from '@deepseek-ai/dsh-session-projection';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import Tools from '@deepseek-ai/dsh-tools';
@@ -20,7 +20,30 @@ export async function hostFixture(t: TestContext, stream: (request: GenerateOpti
   const ctx = new Context();
   const cleanup: (() => Promise<unknown> | unknown)[] = [];
   t.after(async () => { try { for (const stop of cleanup.reverse()) await stop(); await ctx.fiber.dispose(); } finally { await rm(root, { recursive: true, force: true }); } });
-  ctx.plugin(Sessions); ctx.plugin(Projections); ctx.plugin(Agents); ctx.plugin(SystemPrompt); ctx.plugin(Tools); ctx.plugin(LlmRuntime);
+  const legacySessions = (sessionMod as unknown as { default?: Parameters<Context['plugin']>[0] }).default;
+  if (legacySessions) {
+    ctx.plugin(legacySessions);
+    ctx.plugin(Projections);
+    ctx.plugin(Agents);
+    ctx.plugin(SystemPrompt);
+    ctx.plugin(Tools);
+    ctx.plugin(LlmRuntime);
+  } else {
+    // DSH 0.3 splits SessionStore, PersistedSessionDataService, and NativeToolRegistry into separate packages.
+    const [{ default: SessionStore }, { default: PersistedSessionData }, NativeToolRegistry] = await Promise.all([
+      import('@deepseek-ai/dsh-session-store' as string),
+      import('@deepseek-ai/dsh-session-data-persisted' as string),
+      import('@deepseek-ai/dsh-tool-registry-native' as string),
+    ]);
+    ctx.plugin(LlmRuntime);
+    ctx.plugin(SessionStore);
+    ctx.plugin(PersistedSessionData);
+    ctx.plugin(Projections);
+    ctx.plugin(SystemPrompt);
+    ctx.plugin(Tools);
+    ctx.plugin(NativeToolRegistry);
+    ctx.plugin(Agents);
+  }
   const storage = ctx.plugin(persistence, { root: join(root, 'sessions'), compression: 'none' });
   await storage.await();
   await ctx.plugin(Loop, { agents: [], maxParallelToolCalls: 10 }).await();

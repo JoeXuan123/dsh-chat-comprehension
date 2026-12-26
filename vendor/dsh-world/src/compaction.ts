@@ -2,9 +2,9 @@ import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type {} from '@deepseek-ai/dsh-agent-loop';
 import { CompactionEngine, ManualCompactionError, isCompactCheckpointSource, type CompactionAgentContext, type CompactionResult, type CompactionTrigger, type ManualCompactAgentContext } from '@deepseek-ai/dsh-compaction';
-import type { CommandId } from '@deepseek-ai/dsh-commands/brand';
 import { BlockAssembler, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, createUserMessage, type ContentBlock, type Message } from '@deepseek-ai/dsh-llm';
-import { appendPluginRecord, type Session, type SessionSeq } from '@deepseek-ai/dsh-session';
+import * as sessionMod from '@deepseek-ai/dsh-session';
+import type { Session, SessionSeq } from '@deepseek-ai/dsh-session';
 import type {} from '@deepseek-ai/dsh-token-meter';
 import { visibleText } from './archive.ts';
 import { assertNoActiveCompaction, compactSurfaceRegion, selectWholeRange, type RegionAgent, type RegionDependencies, type SummaryResult } from './compactionRegion.ts';
@@ -25,6 +25,16 @@ const checkpointLead ='以下是此前交流的摘要，工具调用过程已省
 const injectedSources = new Set(['time-context', 'dsh-world-history']);
 
 interface SummaryAudit { policyVersion: 2; provider: string; model: string; maxTokens: number; instruction: string; timeContext: string; replayedMessageIds: string[] }
+type CommandId = NonNullable<Parameters<CompactionEngine['compactNow']>[2]>;
+type AppendPluginRecordFn = (session: Session, type: 'plugin:dsh-world/compaction-request', data: SummaryAudit) => SessionSeq;
+let appendPluginRecordFn: AppendPluginRecordFn | undefined = (sessionMod as unknown as { appendPluginRecord?: AppendPluginRecordFn }).appendPluginRecord;
+async function writePluginRecord(session: Session, type: 'plugin:dsh-world/compaction-request', data: SummaryAudit): Promise<SessionSeq> {
+  if (!appendPluginRecordFn) {
+    const storeMod = await import('@deepseek-ai/dsh-session-store' as string) as { appendPluginRecord: AppendPluginRecordFn };
+    appendPluginRecordFn = storeMod.appendPluginRecord;
+  }
+  return appendPluginRecordFn(session, type, data);
+}
 declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap { 'plugin:dsh-world/compaction-request': SummaryAudit }
 }
@@ -240,7 +250,7 @@ export default class ToolFreeCompaction extends CompactionEngine {
     const system = head?.type === 'system/message' ? session.deriveEventMessage(head) : null;
     const header = session.requestHeader();
     const timeContext = formatTimeContext(new Date(), this.timeZone);
-    appendPluginRecord(session, 'plugin:dsh-world/compaction-request', { policyVersion: 2, provider, model, maxTokens, instruction: summaryInstruction, timeContext, replayedMessageIds: replayed.map(message => message.id) });
+    await writePluginRecord(session, 'plugin:dsh-world/compaction-request', { policyVersion: 2, provider, model, maxTokens, instruction: summaryInstruction, timeContext, replayedMessageIds: replayed.map(message => message.id) });
     await this.ctx.sessions.flush(session);
     const request = [
       ...(system ? [system] : []), ...replayed,
@@ -250,7 +260,7 @@ export default class ToolFreeCompaction extends CompactionEngine {
     for await (const chunk of this.ctx.llm.stream({ provider, model, maxTokens, messages: request, ...(header?.tools === undefined ? {} : { tools: [...header.tools] }), toolHistory: session.toolHistory(), sessionId: session.id, purpose: 'compaction', ...(signal === undefined ? {} : { signal }) })) assembler.push(chunk);
     signal?.throwIfAborted();
     const finish = assembler.finish;
-    if (finish.kind === 'error' || finish.kind === 'aborted') throw new LlmError(finish.failure.message, finish.failure.code, finish.failure);
+    if (finish.kind === 'error' || finish.kind === 'aborted') throw new LlmError(finish.failure.message, finish.failure.code as ConstructorParameters<typeof LlmError>[1], finish.failure);
     if (finish.kind !== 'stop') throw new Error(`dsh-world: compaction summary truncated or invalid (${finish.kind})`);
     const rawOutput: ContentBlock[] = assembler.blocks();
     const text = rawOutput.flatMap(block => block.type === 'text' ? [block.text.trim()] : []).join(' ').replace(/\s*\r?\n\s*/g, ' ').trim().replace(leadEcho, '').trim();

@@ -1,8 +1,8 @@
-import { type CompactionResult } from '@deepseek-ai/dsh-compaction';
-import type { CommandId } from '@deepseek-ai/dsh-commands/brand';
+import { type CompactionEngine, type CompactionResult } from '@deepseek-ai/dsh-compaction';
 import { type ContentBlock, type Message, type TokenUsage } from '@deepseek-ai/dsh-llm';
 import { SessionSeq, type Session } from '@deepseek-ai/dsh-session';
 import type { TokenMeasurement } from '@deepseek-ai/dsh-token-meter';
+type CommandId = NonNullable<Parameters<CompactionEngine['compactNow']>[2]>;
 export interface SummaryResult {
     summary: ContentBlock[];
     rawOutput: ContentBlock[];
@@ -40,3 +40,4 @@ export declare function selectWholeRange(session: Session, measurement: TokenMea
 } | null;
 export declare function compactSurfaceRegion(deps: RegionDependencies, agent: RegionAgent, start: SessionSeq, end: SessionSeq, options: RegionOptions, signal?: AbortSignal): Promise<CompactionResult>;
 export declare function assertNoActiveCompaction(session: Session, stage: string): void;
+export {};

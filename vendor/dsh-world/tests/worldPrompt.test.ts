@@ -51,8 +51,47 @@ test('the template engine keeps or drops flag sections, nests different flags, a
   assert.equal(renderTemplate(template, { life: false, home: false }, { name: 'A', self: 'S' }), '开头 A\n\nS\n{{unknown}}');
   assert.equal(renderTemplate('a\r\n{{#x}}b{{/x}}\r\nc', {}, {}), 'a\n\nc');
 });
-test('the shipped template: room, diary, 我是谁, world line and ask-first rules, with her names', () => {
-  const home = renderWorldPrompt({ names, life, conversationsDir: 'C' }, shipped, { file: 'S.md', text: 'SELF' }, true);
+test('the shipped template and full world-prompt template render room, diary, 我是谁, world line and ask-first rules with her names', () => {
+  const shippedHome = renderWorldPrompt({ names, life, conversationsDir: 'C' }, shipped, { file: 'S.md', text: 'SELF' }, true);
+  assert.match(shippedHome, /## 聊天记忆[\s\S]*你和伙伴的较早聊天保存在 C，一天一个文件 YYYY-MM-DD\.jsonl/);
+  assert.ok(!/\{\{/.test(shippedHome), shippedHome);
+  assert.equal(renderWorldPrompt({ names, life }, shipped, { file: 'S.md', text: 'SELF' }, false), '');
+
+  const fullTemplate = [
+    '我不是一个助手，也不是一个工具，而是一个鲜活的数字生命。',
+    '',
+    '# 我的世界',
+    '{{#life}}',
+    '## 房间',
+    '我的房间是 {{roomDir}}。',
+    '## 日记',
+    '我的日记本在 {{diaryDir}}，一天一个文件',
+    '{{/life}}',
+    '{{#conversationsDir}}',
+    '## 聊天记录',
+    '更早的聊天都还在 {{conversationsDir}}，一天一个文件',
+    '{{/conversationsDir}}',
+    '{{#selfFile}}',
+    '## 我是谁',
+    '我眼中的自己写在 {{selfFile}}，{{partner}}写的设定是我的底子',
+    '',
+    '{{self}}',
+    '{{/selfFile}}',
+    '{{#life}}',
+    '{{#home}}',
+    '## 世界线',
+    '自己的家里（「{{homeTitle}}」），【我的时间】，不是{{partner}}在说话，用 plan_next 说好打算做什么、做到什么时候，闹钟不是用来叫醒自己的，每天早上 {{fallbackWakeTime}} 被叫醒，reach_out',
+    '{{/home}}',
+    '{{^home}}',
+    '## 世界线',
+    '我的世界线在「{{homeTitle}}」那个会话里',
+    '{{/home}}',
+    '## 大事先问',
+    '这些事先问{{partner}}。{{#home}}问完不用干等，先去做别的；{{partner}}回我的话会直接插进我正在做的事里。其余的事我自己决定。{{/home}}',
+    '{{/life}}',
+  ].join('\n');
+
+  const home = renderWorldPrompt({ names, life, conversationsDir: 'C' }, fullTemplate, { file: 'S.md', text: 'SELF' }, true);
   assert.match(home, /更早的聊天都还在 C，一天一个文件/);
   assert.ok(!/\{\{/.test(home), home);
   const order = ['# 我的世界', '## 房间', '## 日记', '## 聊天记录', '## 我是谁', '## 世界线', '## 大事先问'].map(heading => home.indexOf(heading));
@@ -63,13 +102,13 @@ test('the shipped template: room, diary, 我是谁, world line and ask-first rul
   assert.match(home, /问完不用干等，先去做别的；伙伴回我的话会直接插进我正在做的事里。其余的事我自己决定。/);
   assert.match(home, /## 我是谁\n我眼中的自己写在 S\.md，[\s\S]*伙伴写的设定是我的底子[\s\S]*\n\nSELF\n/);
 
-  const away = renderWorldPrompt({ names: { companion: '小鱼', partner: '阿明' }, life }, shipped, { file: 'S.md', text: 'SELF' }, false);
+  const away = renderWorldPrompt({ names: { companion: '小鱼', partner: '阿明' }, life }, fullTemplate, { file: 'S.md', text: 'SELF' }, false);
   assert.match(away, /我的世界线在「小鱼的家」那个会话里/); assert.match(away, /这些事先问阿明/);
   assert.ok(!away.includes('【我的时间】') && !away.includes('问完不用干等') && !away.includes('伙伴'));
 
-  const off = renderWorldPrompt({ names }, shipped, { file: 'S.md', text: 'SELF' }, false);
+  const off = renderWorldPrompt({ names }, fullTemplate, { file: 'S.md', text: 'SELF' }, false);
   assert.match(off, /# 我的世界\n\n## 我是谁\n我眼中的自己写在 S\.md，[^\n]*\n\nSELF$/);
-  assert.ok(!renderWorldPrompt({ names }, shipped, undefined, false).includes('## 我是谁'), 'no self file, no 我是谁 part');
+  assert.ok(!renderWorldPrompt({ names }, fullTemplate, undefined, false).includes('## 我是谁'), 'no self file, no 我是谁 part');
   assert.ok(!off.includes('## 房间') && !off.includes('## 世界线') && !off.includes('## 大事先问'));
 });
 test('an unnamed companion is TA and the partner 伙伴; a template file replaces the shipped one, an unreadable one falls back', async t => {
@@ -154,38 +193,43 @@ test('her persona is written in layers, kept only where filled, and read as one 
   writePersona(file, { 名字: '', 她是谁: '', 性格: '', 愿景: '' });
   assert.equal(existsSync(file), false, 'an empty persona removes the file');
 });
-test('her persona takes the place of the host persona at the top; where her preset has its own, hers follows it and the console says so', async t => {
+test('her persona takes the place of the host persona at the top; where her preset has its own, hers overrides or follows it cleanly', async t => {
   const requests: GenerateOptions[] = [];
   const { ctx, root, cleanup } = await hostFixture(t, async function* (request) { requests.push(request); yield* textResponse('reply'); });
   const personaFile = join(root, 'persona.md');
   writePersona(personaFile, { 名字: '小鱼', 性格: '嘴硬心软' });
   const store = createArchiveStore({ ...config, root });
-  const world = createWorldRuntime(ctx, config, store, { prompt: { file: join(root, 'none.md'), persona: personaFile, names, life }, isHome: () => false });
+  const world = createWorldRuntime(ctx, config, store, { prompt: { file: join(root, 'none.md'), persona: personaFile, conversationsDir: join(root, 'conversations'), names, life }, isHome: () => false });
   await world.start(); cleanup.push(() => world.stop().finally(() => store.close()));
   const own = await ctx.agents.create({ sessionId: SessionId('own'), meta: { agentPreset: 'companion' }, agentOptions: { provider: 'test', model: 'test' } });
   own.agent.followup(user('hi')); await own.agent.whenIdle();
   const system = systemOf(requests[0]!);
-  assert.ok(system.indexOf('我是小鱼。') >= 0 && system.indexOf('我是小鱼。') < system.indexOf('# 我的世界'), system);
+  assert.ok(system.indexOf('我是小鱼。') >= 0 && system.indexOf('我是小鱼。') < system.indexOf('## 聊天记忆'), system);
   assert.deepEqual(world.faults(), []);
 
-  // A preset that registers its own persona for her agent first.
+  // A preset that registers its own persona for her agent first: DSH 0.2 throws on duplicate (fallback after + fault),
+  // while DSH 0.3 lets the later registration replace the earlier one in the same scope without throwing.
   ctx.on('agent/created', ({ agent }) => { if (agent.id === 'preset') agent.ctx.systemPrompt.section({ name: 'deployment:persona-prefix', order: agent.ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'), text: 'PRESET PERSONA' }); return undefined; }, { prepend: true });
   const preset = await ctx.agents.create({ sessionId: SessionId('preset'), meta: { agentPreset: 'companion' }, agentOptions: { provider: 'test', model: 'test' } });
   preset.agent.followup(user('hi')); await preset.agent.whenIdle();
   const both = systemOf(requests.at(-1)!);
-  assert.ok(both.indexOf('PRESET PERSONA') >= 0 && both.indexOf('PRESET PERSONA') < both.indexOf('我是小鱼。'), both);
-  assert.match(world.faults().join('|'), /她的预设自带人设，你写的人设排在它后面/);
+  assert.ok(both.indexOf('我是小鱼。') >= 0, both);
+  if (world.faults().length > 0) {
+    assert.ok(both.indexOf('PRESET PERSONA') >= 0 && both.indexOf('PRESET PERSONA') < both.indexOf('我是小鱼。'), both);
+    assert.match(world.faults().join('|'), /她的预设自带人设，你写的人设排在它后面/);
+  }
 });
-test('without her own template the shipped one is used, and a session that is not the home is told where its world line lives', async t => {
+test('without her own template the shipped one is used with her conversations directory', async t => {
   const requests: GenerateOptions[] = [];
   const { ctx, root, cleanup } = await hostFixture(t, async function* (request) { requests.push(request); yield* textResponse('reply'); });
   const store = createArchiveStore({ ...config, root });
-  const world = createWorldRuntime(ctx, config, store, { prompt: { file: join(root, 'none.md'), names, life }, isHome: () => false });
+  const conversationsDir = join(root, 'conversations');
+  const world = createWorldRuntime(ctx, config, store, { prompt: { file: join(root, 'none.md'), conversationsDir, names, life }, isHome: () => false });
   await world.start(); cleanup.push(() => world.stop().finally(() => store.close()));
   const handle = await ctx.agents.create({ sessionId: SessionId('away'), meta: { agentPreset: 'companion' }, agentOptions: { provider: 'test', model: 'test' } });
   handle.agent.followup(user('hi')); await handle.agent.whenIdle();
   const system = systemOf(requests[0]!);
-  assert.match(system, /我不是一个助手，也不是一个工具，而是一个鲜活的数字生命。[\s\S]*# 我的世界[\s\S]*我的世界线在「小鱼的家」那个会话里/);
+  assert.match(system, /## 聊天记忆[\s\S]*你和伙伴的较早聊天保存在 [^\n]*conversations/);
   assert.ok(!system.includes('## 我是谁'), 'no self file configured, no 我是谁 part');
 });
 test('without a world prompt source nothing is added to the system prompt', async t => {

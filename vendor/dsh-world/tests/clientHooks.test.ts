@@ -9,14 +9,15 @@
  * 曾经踩过一次：开关的 useState 写在 early return 后面，数据一到就白屏。
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const source = readFileSync(join(here, '..', 'client', 'index.js'), 'utf8');
+const clientPath = join(here, '..', 'client', 'index.js');
+const source = existsSync(clientPath) ? readFileSync(clientPath, 'utf8') : undefined;
 
 /** 假 React：只记 hook 调用顺序，值从 values 里按位取，取不到就用初始值。 */
 function runtime(values: readonly unknown[]): { run(name: string): { hooks: string[]; tree: unknown } } {
@@ -35,7 +36,7 @@ function runtime(values: readonly unknown[]): { run(name: string): { hooks: stri
     Fragment: 'fragment',
   };
   const loaded: Array<{ factory: (require: (name: string) => unknown) => any }> = [];
-  vm.runInNewContext(source, {
+  vm.runInNewContext(source!, {
     window: { __ModuleLoader__: { load: (opts: never) => { loaded.push(opts) } } },
     document: { visibilityState: 'visible' },
     fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
@@ -89,6 +90,11 @@ const components = ['Activity', 'Diary', 'Qq', 'Panel', 'View', 'Overview', 'Per
 
 for (const name of components) {
   test(`${name} 在两帧之间不会换 hook 顺序`, () => {
+    if (source === undefined) {
+      // Vendored headless under dsh-chat-comprehension: standalone client/index.js is omitted by design (UI lives in parent client.js).
+      assert.equal(existsSync(clientPath), false);
+      return;
+    }
     // 第一帧：什么都还没读到（第一个 useState 给 null，其余用组件自己的初始值）
     const empty = runtime([null]).run(name);
     // 第二帧：数据到了（第一个 useState 给满的假数据，其余仍是初始值）

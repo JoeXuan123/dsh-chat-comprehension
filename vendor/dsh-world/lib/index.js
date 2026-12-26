@@ -207,24 +207,56 @@ export async function apply(ctx, config) {
         let unregisterWechat;
         let lifeStop;
         let wechatClosing = Promise.resolve();
+        let wechatStarting;
+        let wechatEpoch = 0;
         /** Starts the WeChat module (its tools, route and, when configured, the adapter) against the running life line. */
         async function startWechat(current) {
             if (wechat || !config.wechat)
                 return;
-            await wechatClosing;
-            const groupSessions = createChannelSessions({ ctx: lifeCtx, host, store, roomDir: options.roomDir, roomTitle: roomTitle(names()), agentPreset: config.agentPreset });
-            channels = groupSessions;
-            wechat = createWechatModule({ ctx: lifeCtx, worldId: config.worldId, acceptAgent: agent => belongsToWorld(agent.session, memoryConfig), home: identity => identity.conversationType === 'group' ? groupSessions.open(identity) : current.home(), origin: () => host.origin(), file: join(worldDir, 'wechat.json'), incomingDir: join(worldDir, 'wechat-incoming'), allowedHosts: config.allowedHosts, settings: () => ({ contextMessages: power.wechatContext(), bufferSeconds: power.wechatBufferSeconds() }),
-                ...createWechatRecorder(store, config.worldId, includesSession) });
-            wechat.start();
-            unregisterWechat = webServer.register(wechat.route);
-            if (config.wechatAdapter?.python && config.wechatAdapter.config) {
-                adapter = createAdapterSupervisor({ python: config.wechatAdapter.python, config: config.wechatAdapter.config, logFile: join(worldDir, 'wechat-adapter.log'), log: message => lifeCtx.logger.warn(message) });
-                adapter.start();
-            }
+            if (wechatStarting)
+                return wechatStarting;
+            const epoch = ++wechatEpoch;
+            const starting = (async () => {
+                await wechatClosing;
+                if (epoch !== wechatEpoch || wechat || !config.wechat || life !== current || !power.wechatEnabled())
+                    return;
+                const groupSessions = createChannelSessions({ ctx: lifeCtx, host, store, roomDir: options.roomDir, roomTitle: roomTitle(names()), agentPreset: config.agentPreset });
+                const created = createWechatModule({ ctx: lifeCtx, worldId: config.worldId, acceptAgent: agent => belongsToWorld(agent.session, memoryConfig), home: identity => identity.conversationType === 'group' ? groupSessions.open(identity) : current.home(), origin: () => host.origin(), file: join(worldDir, 'wechat.json'), incomingDir: join(worldDir, 'wechat-incoming'), allowedHosts: config.allowedHosts, settings: () => ({ contextMessages: power.wechatContext(), bufferSeconds: power.wechatBufferSeconds() }),
+                    ...createWechatRecorder(store, config.worldId, includesSession) });
+                let unregister;
+                try {
+                    created.start();
+                    unregister = webServer.register(created.route);
+                    channels = groupSessions;
+                    wechat = created;
+                    unregisterWechat = unregister;
+                    if (config.wechatAdapter?.python && config.wechatAdapter.config) {
+                        adapter = createAdapterSupervisor({ python: config.wechatAdapter.python, config: config.wechatAdapter.config, logFile: join(worldDir, 'wechat-adapter.log'), log: message => lifeCtx.logger.warn(message) });
+                        adapter.start();
+                    }
+                }
+                catch (error) {
+                    unregister?.();
+                    if (unregisterWechat === unregister)
+                        unregisterWechat = undefined;
+                    if (wechat === created)
+                        wechat = undefined;
+                    if (channels === groupSessions)
+                        channels = undefined;
+                    groupSessions.stop();
+                    await created.stop();
+                    throw error;
+                }
+            })().finally(() => {
+                if (wechatStarting === starting)
+                    wechatStarting = undefined;
+            });
+            wechatStarting = starting;
+            return starting;
         }
         /** Takes the WeChat tools, route and adapter down; the adapter goes first because it exits when the module's connection file disappears. */
         function stopWechat() {
+            wechatEpoch++;
             unregisterWechat?.();
             unregisterWechat = undefined;
             const closingAdapter = adapter?.stop();
@@ -240,6 +272,8 @@ export async function apply(ctx, config) {
                 return;
             try {
                 await lifeStop;
+                if (life)
+                    return;
                 const outlets = config.outlets.map(outlet => createOutlet(outlet, () => host.origin()));
                 const notifier = { ...(config.toast && toastSupported() ? { toast: windowsToast() } : {}), outlets };
                 const current = createLifeRuntime({ ctx: lifeCtx, config: { ...memoryConfig, companionName: names().companion }, options, store: lifeStore, host, notifier, dailyBudget: power.dailyBudget });

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { durableWrite } from "../../life/lifeStore.js";
@@ -46,12 +46,24 @@ export function createPanelSecrets(worldDir) {
     const file = join(worldDir, PANEL_FILE);
     let stored = {};
     try {
-        if (existsSync(file))
+        if (existsSync(file)) {
+            if (process.platform !== 'win32') {
+                try {
+                    chmodSync(file, 0o600);
+                }
+                catch { /* ignore */ }
+            }
             stored = JSON.parse(readFileSync(file, 'utf8'));
+        }
     }
     catch {
         stored = {};
     }
+    const writePanel = (text) => {
+        durableWrite(file, text, undefined, 0o600);
+        if (process.platform !== 'win32')
+            chmodSync(file, 0o600);
+    };
     const read = () => {
         const password = stored.snowluma?.password;
         if (typeof password !== 'string' || password === '')
@@ -62,11 +74,11 @@ export function createPanelSecrets(worldDir) {
         read,
         remember(username, password) {
             stored = { ...stored, snowluma: { username: username.trim() || DEFAULT_USERNAME, password } };
-            durableWrite(file, JSON.stringify(stored, null, 2));
+            writePanel(JSON.stringify(stored, null, 2));
         },
         forget() {
             stored = {};
-            durableWrite(file, '{}');
+            writePanel('{}');
         },
     };
 }
@@ -143,7 +155,7 @@ export function openInBrowser(url, spawnImpl = spawn) {
             child = spawnImpl(process.platform === 'darwin' ? 'open' : 'xdg-open', [safeUrl], { detached: true, stdio: 'ignore' });
         }
         if (child && typeof child.on === 'function')
-            child.on('error', () => {});
+            child.on('error', () => { });
         if (child && typeof child.unref === 'function')
             child.unref();
         return { opened: true };

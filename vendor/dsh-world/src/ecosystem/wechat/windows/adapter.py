@@ -26,6 +26,16 @@ class NeedsHuman(RuntimeError):
     pass
 IMAGE_BUFFER_POLL_SECONDS = 0.1
 MAX_PRIVATE_IMAGES = 2
+MAX_MESSAGE_CHARS = 2000
+
+
+def clipMessageText(text):
+    if len(text) <= MAX_MESSAGE_CHARS:
+        return text
+    suffix = f'\n…（消息共 {len(text)} 字，已截断至 {MAX_MESSAGE_CHARS} 字上限）'
+    keep = max(0, MAX_MESSAGE_CHARS - len(suffix))
+    clipped = text[:keep].rstrip() + suffix
+    return clipped[:MAX_MESSAGE_CHARS]
 
 
 @contextmanager
@@ -118,7 +128,7 @@ def bufferImageMessages(config, database, store, chat, first, *, clock=time.mono
                 images += 1
                 batch.append(row)
             else:
-                if str(row['content']).strip() and len(str(row['content'])) <= 2000: batch.append(row)
+                if str(row['content']).strip(): batch.append(row)
                 return batch
         remaining = deadline - clock()
         if remaining <= 0: return batch
@@ -138,8 +148,8 @@ def normalizeMessage(row, chatId, selfId, people=None, *, includeSelf=False, con
         text = text[len(sender) + 2:]
     if not text.strip():
         return None
-    if len(text) > 2000:
-        raise ValueError('消息超过当前模块 2000 字限制，请分开发送')
+    if len(text) > MAX_MESSAGE_CHARS:
+        text = clipMessageText(text)
     identity = dict(channel='wechat', accountId=selfId, conversationType='group' if chatId.endswith('@chatroom') else 'private', conversationId=chatId, speakerId='wechat:' + sender)
     identity['platformMessageId'] = messageKey(row)
     if conversationName:
@@ -185,7 +195,7 @@ def incomingMessage(database, chat, row, config):
         return None
     message['identity']['mentionIds'] = ['wechat:' + wxid for wxid in mentions]
     def contextMessage(previous):
-        if previous['type'] not in ('文本', '图片') or (previous['type'] == '文本' and len(str(previous['content'])) > 2000):
+        if previous['type'] not in ('文本', '图片'):
             return None
         normalized = normalize({**previous, 'type': '文本', 'content': '【群图片】'} if previous['type'] == '图片' else previous, includeSelf=True)
         if not normalized: return None

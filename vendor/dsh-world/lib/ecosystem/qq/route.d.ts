@@ -28,5 +28,5 @@ export declare const WRITE_HEADER = "x-dsh-world";
 export declare function qqRoute(qq: QqBridge, allowedHosts?: readonly string[], doors?: ConsoleDoors): {
     kind: "prefix";
     path: string;
-    handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void>;
 };

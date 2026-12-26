@@ -5,5 +5,5 @@ export declare const BRIDGE_PATH = "/dsh-world/bridge/say";
 export declare function bridgeRoute(bridge: () => Bridge | undefined, allowedHosts?: readonly string[]): {
     kind: "exact";
     path: string;
-    handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void>;
 };

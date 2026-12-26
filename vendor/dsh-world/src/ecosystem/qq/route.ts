@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { jsonObject, knownHost, readBody, sendJson, type JsonResult } from '../../http.ts';
+import { isOwnerPeer, jsonObject, knownHost, readBody, sendJson, type JsonResult } from '../../http.ts';
 import type { QqBridge } from './bridge.ts';
 import type { ConsoleDoors } from './panel.ts';
 
@@ -81,8 +81,8 @@ async function write(qq: QqBridge, doors: ConsoleDoors | undefined, path: string
 export function qqRoute(qq: QqBridge, allowedHosts: readonly string[] = [], doors?: ConsoleDoors) {
   return {
     kind: 'prefix' as const, path: QQ_PREFIX,
-    handler: async (req: IncomingMessage, res: ServerResponse) => {
-      if (!allowed(req, allowedHosts)) {
+    handler: async (req: IncomingMessage, res: ServerResponse, peer?: unknown) => {
+      if (!isOwnerPeer(peer) || !allowed(req, allowedHosts)) {
         sendJson(res, { status: 403, body: { error: 'forbidden' } });
         return;
       }

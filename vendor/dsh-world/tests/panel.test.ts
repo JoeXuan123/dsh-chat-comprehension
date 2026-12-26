@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bridgeConsoleUrl, createConsoleDoors, createPanelSecrets, findSnowlumaConsole, loginSnowluma, readSnowlumaHome, PANEL_FILE } from '../src/ecosystem/qq/panel.ts';
+import { bridgeConsoleUrl, createConsoleDoors, createPanelSecrets, findSnowlumaConsole, loginSnowluma, openInBrowser, readSnowlumaHome, PANEL_FILE } from '../src/ecosystem/qq/panel.ts';
+import { EventEmitter } from 'node:events';
 
 function tempHome(runtime?: unknown): string {
   const home = mkdtempSync(join(tmpdir(), 'snowluma-home-'));
@@ -82,4 +83,40 @@ test('两扇门：SnowLuma 没密码时先要密码，记住之后才开门；�
   assert.equal((await doors.snowluma() as { needs?: string }).needs, 'password');
   const secrets = createPanelSecrets(world);
   assert.equal(secrets.read(), undefined);
+});
+
+test('openInBrowser rejects unsafe protocols/control chars and guards spawn errors', () => {
+  assert.ok('error' in openInBrowser('javascript:alert(1)'));
+  assert.ok('error' in openInBrowser('file:///etc/passwd'));
+  assert.ok('error' in openInBrowser('http://127.0.0.1:3100/\r\ncalc'));
+  let seen: { cmd: string; args: readonly string[] } | undefined;
+  let errorHandled = false;
+  const fakeSpawn = ((cmd: string, args: readonly string[]) => {
+    seen = { cmd, args };
+    const child = Object.assign(new EventEmitter(), { unref() {} });
+    setImmediate(() => {
+      if (child.listenerCount('error') > 0) errorHandled = true;
+      child.emit('error', new Error('ENOENT'));
+    });
+    return child;
+  }) as never;
+  const res = openInBrowser('http://127.0.0.1:3100/?token=abc&x=1', fakeSpawn);
+  assert.deepEqual(res, { opened: true });
+  assert.ok(seen);
+  if (process.platform === 'win32') assert.equal(seen.cmd, 'rundll32.exe');
+  return new Promise<void>(resolve => setImmediate(() => { assert.equal(errorHandled, true); resolve(); }));
+});
+
+test('panel.json tightens loose existing permissions to 0600 on update', () => {
+  if (process.platform === 'win32') return;
+  const dir = mkdtempSync(join(tmpdir(), 'world-panel-tighten-'));
+  const file = join(dir, PANEL_FILE);
+  writeFileSync(file, '{}');
+  chmodSync(file, 0o644);
+  const secrets = createPanelSecrets(dir);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  secrets.remember('admin', 'secret');
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  secrets.forget();
+  assert.equal(statSync(file).mode & 0o777, 0o600);
 });

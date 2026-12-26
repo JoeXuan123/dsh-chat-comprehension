@@ -2,15 +2,27 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export interface JsonResult { status: number; body: unknown; headers?: Record<string, string> }
 
-/** The request body as text, or undefined past `limit` bytes (still drained, so the client sees the answer). */
+/** The request body as text, or undefined past `limit` bytes (drains up to 4x limit before destroying). */
 export async function readBody(req: IncomingMessage, limit: number): Promise<string | undefined> {
   const chunks: Buffer[] = []; let size = 0;
+  const maxDrain = Math.max(limit * 4, limit + 65536);
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
     size += buffer.length;
     if (size <= limit) chunks.push(buffer);
+    else if (size > maxDrain) {
+      try { req.destroy(); } catch { /* ignore */ }
+      return undefined;
+    }
   }
   return size > limit ? undefined : Buffer.concat(chunks).toString('utf8');
+}
+/** DSH 0.3.0+ passes `peer` with `principal.kind`; DSH 0.2.x leaves `peer` undefined (local-only). */
+export function isOwnerPeer(peer?: unknown): boolean {
+  if (!peer || typeof peer !== 'object') return true;
+  const principal = (peer as { principal?: { kind?: unknown } }).principal;
+  const kind = principal && typeof principal.kind === 'string' ? principal.kind : '';
+  return kind === '' || kind === 'owner';
 }
 /** The parsed JSON object of a body, or undefined when it is not one. */
 export function jsonObject(raw: string | undefined): Record<string, unknown> | undefined {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
@@ -12,7 +12,8 @@ import { record } from './fixtures.ts';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { createUserMessage, type GenerateOptions } from '@deepseek-ai/dsh-llm';
 import { hostFixture, textResponse } from './hostFixture.ts';
-import { createWorldRuntime } from '../src/runtime.ts';
+import { createWorldRuntime, qqMirrorFileFor } from '../src/runtime.ts';
+import { qqGroupOf, qqPeerOf, qqScopeCurrents, isQqCurrent } from '../src/qqScope.ts';
 
 test('saving archive scope requires restart and preserves the active scope until then', t => {
   const dir = mkdtempSync(join(tmpdir(), 'dw-scope-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -83,4 +84,34 @@ test('restart discovers cold workspace sessions and replaces an older broad memo
   assert.ok(blocks.length <= 1);
   assert.doesNotMatch(JSON.stringify(blocks), /family-original|different-original|foreign-original/);
   assert.ok((await store.readPage({ worldId: 'fish', limit: 100 })).records.some(row => row.content === 'family-original'), 'old archive retained');
+});
+
+test('qqScope v2 isolates per-peer groups and qqMirrorFileFor isolates DM friends from each other', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'dw-qq-mirror-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'qq-memory.json');
+  writeFileSync(file, JSON.stringify({
+    version: 2,
+    peers: {
+      'qqbot:app1:c2c:FRIEND_AAA11111': { current: 's-dm-a', sessions: ['s-dm-a', 's-dm-a-old'] },
+      'qqbot:app1:c2c:FRIEND_BBB22222': { current: 's-dm-b', sessions: ['s-dm-b'] },
+      'qqbot:app1:group:1234567890': { current: 's-grp', sessions: ['s-grp'] },
+    },
+  }), 'utf8');
+  assert.equal(isQqCurrent('s-dm-a', file), true);
+  assert.equal(isQqCurrent('s-dm-b', file), true);
+  assert.equal(isQqCurrent('s-dm-a-old', file), false);
+  assert.deepEqual([...qqScopeCurrents(file)].sort(), ['s-dm-a', 's-dm-b', 's-grp']);
+  assert.deepEqual([...qqGroupOf('s-dm-a', file)].sort(), ['s-dm-a', 's-dm-a-old']);
+  assert.deepEqual([...qqGroupOf('s-dm-b', file)], ['s-dm-b']);
+  const base = join(dir, 'qq-memory.md');
+  const dmA = qqMirrorFileFor(base, qqPeerOf('s-dm-a', file));
+  const dmB = qqMirrorFileFor(base, qqPeerOf('s-dm-b', file));
+  const grp = qqMirrorFileFor(base, qqPeerOf('s-grp', file));
+  assert.notEqual(dmA, dmB, 'distinct DM friends must not share one qq-memory.md');
+  assert.ok(dmA.endsWith('qq-memory-c2c-AAA11111.md'));
+  assert.ok(dmB.endsWith('qq-memory-c2c-BBB22222.md'));
+  assert.ok(grp.endsWith('qq-memory-group-34567890.md'));
+  assert.equal(qqMirrorFileFor(base, 'legacy'), base);
+  assert.equal(qqMirrorFileFor(base, ''), base);
 });

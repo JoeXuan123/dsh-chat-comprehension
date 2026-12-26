@@ -140,3 +140,41 @@ test('a send never becomes deliverable when its originating session cannot be fl
     assert.equal(await sending.poll(registration), undefined);
   } finally { off(); }
 });
+
+test('stopped outbox never queries a closed DB and removed chats never head-of-line block active chats', async t => {
+  let calls = 0;
+  const { ctx, root, cleanup } = await hostFixture(t, () => {
+    const n = calls++;
+    if (n === 0) return call('wechat_send', { chatId: 'family@chatroom', messages: [{ type: 'text', text: '群里第一条' }] });
+    if (n === 1) return textResponse('已安排第一条');
+    if (n === 2) return call('wechat_send', { chatId: 'owner', messages: [{ type: 'text', text: '私聊第二条' }] });
+    return textResponse('已安排第二条');
+  });
+  const agent = (await ctx.agents.create({ sessionId: SessionId('home-hol'), agentOptions: { provider: 'test', model: 'test' } })).agent;
+  const receipts: unknown[] = [];
+  const sending = createWechatSending({ ctx, file: join(root, 'outbox-hol.sqlite'), worldId: 'test', receipt: async r => { receipts.push(r); } });
+  cleanup.push(() => sending.stop());
+  for (const tool of sending.tools) cleanup.push(agent.ctx.tools.register(tool));
+  await sending.poll(registration);
+  agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '发给群' }] }));
+  await agent.whenIdle();
+  agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '发给伙伴' }] }));
+  await agent.whenIdle();
+  // Remove family@chatroom from configured chats before polling: queued job for removed chat must fail instead of blocking owner's job.
+  const onlyOwner = { accountId: 'wxid_bot', chats: [{ id: 'owner', name: '伙伴' }] };
+  const claimed = await sending.poll(onlyOwner);
+  assert.ok(claimed);
+  assert.equal(claimed.chatId, 'owner');
+  assert.equal(receipts.length, 1);
+  assert.equal((receipts[0] as { status: string }).status, 'failed');
+  // Now remove owner while its job is already claimed: it must become uncertain (human check) instead of blocking polling.
+  const otherChat = { accountId: 'wxid_bot', chats: [{ id: 'friend2', name: '朋友二' }] };
+  assert.equal(await sending.poll(otherChat), undefined);
+  assert.equal(sending.status().uncertain, 1);
+  assert.equal(sending.status().pending, 0);
+  // After stop(), status() does not throw on closed SQLite DB and poll/receipt fail cleanly.
+  await sending.stop();
+  assert.deepEqual(sending.status(), { accountId: 'wxid_bot', chats: 1, pending: 0, uncertain: 0 });
+  await assert.rejects(sending.poll(otherChat), /已停止/);
+  await assert.rejects(sending.receipt({ id: claimed.id, confirmed: 1, status: 'sent' }), /已停止/);
+});

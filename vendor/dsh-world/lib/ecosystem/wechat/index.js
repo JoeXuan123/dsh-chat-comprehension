@@ -38,7 +38,7 @@ export function createWechatModule(deps) {
     const detachCreate = deps.ctx.on('agent/created', ({ agent }) => { if (deps.acceptAgent?.(agent))
         attach(agent); return undefined; });
     const detachDispose = deps.ctx.on('agent/disposed', ({ agent }) => { attached.delete(agent); });
-    const home = createWechatHome({ ...deps, home: async (identity) => { const agent = await deps.home(identity); attach(agent); return agent; }, images: async (identity, context) => {
+    const home = createWechatHome({ ...deps, contextLimit: () => settings().contextMessages, home: async (identity) => { const agent = await deps.home(identity); attach(agent); return agent; }, images: async (identity, context) => {
             if (!context.some(message => message.image))
                 return [];
             if (!deps.incomingDir)

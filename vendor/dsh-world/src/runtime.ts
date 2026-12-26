@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
@@ -10,6 +11,7 @@ import { Faults } from './faults.ts';
 import { createHistory, excludePresentMessages, renderHistory } from './history.ts';
 import { createPromptSections, type WorldPromptSource } from './promptSection.ts';
 import { belongsToWorld, createSourceArchive } from './sourceArchive.ts';
+import { qqGroupOf, qqPeerOf } from './qqScope.ts';
 import type { ArchiveStore } from './store.ts';
 import type { WorldConfig } from './types.ts';
 import { worldNames } from './worldPrompt.ts';
@@ -17,6 +19,25 @@ import { DEFAULT_MEMORY_TURNS } from './worldSwitch.ts';
 
 export type { WorldPromptSource } from './promptSection.ts';
 const memorySource = 'dsh-world-history';
+
+/**
+ * Resolves a per-peer readable memory mirror filename so every QQ chat (each DM friend and each group)
+ * writes its own file instead of multiple DM friends overwriting one shared `qq-memory.md`.
+ * Legacy v1 entries (empty peer or `'legacy'`) keep `baseFile`.
+ */
+export function qqMirrorFileFor(baseFile: string, peer: string): string {
+  if (!peer || peer === 'legacy') return baseFile;
+  const base = baseFile.replace(/\.md$/i, '');
+  const parts = peer.split(':');
+  if (parts.length >= 4) {
+    const kind = parts[2]!.replace(/[^A-Za-z0-9]/g, '').toLowerCase() || 'peer';
+    const rawId = parts.slice(3).join(':');
+    const suffix = rawId.replace(/[^A-Za-z0-9]/g, '').slice(-8) || createHash('sha256').update(peer).digest('hex').slice(0, 8);
+    return `${base}-${kind}-${suffix}.md`;
+  }
+  const suffix = peer.replace(/[^A-Za-z0-9]/g, '').slice(-8) || createHash('sha256').update(peer).digest('hex').slice(0, 8);
+  return `${base}-peer-${suffix}.md`;
+}
 
 /**
  * Per session: whether the memory block must be (re)built at the next step, and where the injected blocks
@@ -81,10 +102,14 @@ export function createWorldRuntime(ctx: Context, config: WorldConfig, store: Arc
   /** Retires the blocks still on the surface (they must be found, or the session would carry two) and builds a fresh one without the messages already present. */
   async function freshBlock(session: Session, state: MemoryState): Promise<UserMessage | undefined> {
     const messages = session.deriveMessages();
-    const turns = await history.loadRecentTurns(config.worldId, memoryTurns(), archivedByScope);
+    // QQ 作用域：每个 QQ 聊天（私聊 / 每个群）只读自己那组会话的记忆，互不串
+    const includes = config.scope === 'qq'
+      ? (() => { const group = qqGroupOf(session.id, config.qqSessionsFile); return (id: string) => group.has(String(id)); })()
+      : archivedByScope;
+    const turns = await history.loadRecentTurns(config.worldId, memoryTurns(), includes);
     const present = new Set(messages.filter(message => message.role === 'assistant' || message.source.kind === 'user').map(message => message.id));
     const text = renderHistory(excludePresentMessages(turns, present), config.timeZone, names, config.archiveScope === 'home');
-    writeQqMirror(text);
+    writeQqMirror(text, session.id);
     const oldBlocks = messages.filter(message => message.source.kind === memorySource);
     for (const [index, message] of oldBlocks.entries()) {
       const seq = state.injected.get(message.id);
@@ -98,14 +123,18 @@ export function createWorldRuntime(ctx: Context, config: WorldConfig, store: Arc
   }
 
   /**
-   * A readable copy of the exact block the QQ conversation receives. Only the QQ-bound session builds a
-   * block, so only it writes this file; a failed mirror never disturbs the memory itself.
+   * A readable copy of the exact block the QQ conversation receives. Each QQ peer (each DM friend and each
+   * group) writes its own mirror file; a failed mirror never disturbs the memory itself.
    */
-  function writeQqMirror(text: string): void {
+  function writeQqMirror(text: string, sessionId: string): void {
     if (config.scope !== 'qq' || !config.qqMirrorFile || !text) return;
     try {
-      mkdirSync(dirname(config.qqMirrorFile), { recursive: true });
-      writeFileSync(config.qqMirrorFile, `<!-- dsh-world: QQ 绑定对话的近期记忆 · ${new Date().toISOString()} -->\n\n${text}\n`, 'utf8');
+      const peer = qqPeerOf(sessionId, config.qqSessionsFile);
+      const parts = peer.split(':');
+      const isGroup = parts.length >= 4 && parts[2] === 'group';
+      const file = qqMirrorFileFor(config.qqMirrorFile, peer);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `<!-- dsh-world: QQ ${isGroup ? '群' : '私聊'}对话的近期记忆 · ${peer || 'legacy'} · ${new Date().toISOString()} -->\n\n${text}\n`, 'utf8');
     } catch { /* the mirror is a convenience, never a dependency */ }
   }
 
