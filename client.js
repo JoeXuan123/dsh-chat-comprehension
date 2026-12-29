@@ -1099,7 +1099,8 @@ window.__ModuleLoader__.load({
     function OnboardingView({
       wizardStep, setWizardStep, envOk, channelOk, personaOk, voiceOk, qqReady, biliLoggedIn,
       setupPlan, setupState, setupLogId, setSetupLogId, runAllSetup, loadSetup,
-      qqBind, qqBindPanel, qqBindRefresh, loginQr, loginState, qrStateText, loginStale, biliLogin,
+      qqBind, qqBindPanel, qqBindRefresh, qqbotPatch, qqbotConfigSummary,
+      loginQr, loginState, qrStateText, loginStale, biliLogin,
       projects, cwd, changeProject, draft, setDraft, setDirty, draftRef, dirty, hasDraft, savePersona, createPersona,
       tts, ttsForm, quickPickVoice, busy, onFinish, onSkip, onCyclePreset, currentPresetName,
     }) {
@@ -1181,7 +1182,8 @@ window.__ModuleLoader__.load({
                 qrStateText ? h('span', { className: 'dc-note' }, qrStateText) : null),
               loginQr ? h('div', { className: 'dc-qr-wrap', 'data-stale': loginStale ? '' : undefined },
                 h('img', { className: 'dc-qr', src: loginQr, alt: 'B站 登录二维码' }),
-                loginStale ? h('div', { className: 'dc-qr-mask' }, loginState === 'expired' ? '已过期' : '出错了') : null) : null))) : null,
+                loginStale ? h('div', { className: 'dc-qr-mask' }, loginState === 'expired' ? '已过期' : '出错了') : null) : null)),
+          h(QqbotV056Banner, { qqbotPatch, configSummary: qqbotConfigSummary, placement: 'onboarding' })) : null,
 
         wizardStep === 2 ? h(Card, {
           title: '步骤 ③ · 写一份角色人格（可选）',
@@ -1270,6 +1272,17 @@ window.__ModuleLoader__.load({
       }
       return false
     }
+    function getQqbotV056Status(qqbotPatch, configSummary) {
+      const active = isQqbotV056OrLater(qqbotPatch)
+      const cfg = configSummary && typeof configSummary === 'object' ? configSummary : null
+      const freeReplyReady = Boolean(cfg && cfg.requireMention === false)
+      const visionReady = Boolean(
+        cfg && cfg.visionEnabled === true && String(cfg.visionProvider || '').trim() && String(cfg.visionModel || '').trim(),
+      )
+      const allReady = Boolean(cfg && freeReplyReady && visionReady)
+      const hasPending = active && !allReady
+      return { active, cfg, freeReplyReady, visionReady, allReady, hasPending }
+    }
     function resolvePresetsList(presetsInfo) {
       if (presetsInfo && Array.isArray(presetsInfo.presets) && presetsInfo.presets.length > 0) {
         return presetsInfo.presets
@@ -1310,26 +1323,43 @@ window.__ModuleLoader__.load({
       return opts
     }
 
-    /** @tencent-connect/dsh-qqbot v0.5.6+ 设置复查提醒（requireMention / 视觉理解） */
-    function QqbotV056Banner({ qqbotPatch, configSummary, compact }) {
-      if (!isQqbotV056OrLater(qqbotPatch)) return null
-      const cfg = configSummary && typeof configSummary === 'object' ? configSummary : null
-      const requireMentionOn = cfg ? cfg.requireMention !== false : null
-      const visionReady = cfg ? Boolean(cfg.visionEnabled && cfg.visionProvider && cfg.visionModel) : null
-      const hasRisk = !cfg || requireMentionOn || !visionReady
+    /** @tencent-connect/dsh-qqbot v0.5.6+ 可选设置提示（引导页常显；任一项未开时在「对话与 QQ」显示；两项均开后常驻「环境」页） */
+    function QqbotV056Banner({ qqbotPatch, configSummary, placement = 'chat', compact }) {
+      const st = getQqbotV056Status(qqbotPatch, configSummary)
+      if (!st.active) return null
+      if (placement === 'chat' && !st.hasPending) return null
+      if (placement === 'doctor' && !st.allReady) return null
       const ver = String((qqbotPatch && qqbotPatch.version) || '0.5.6+').trim()
-      return h('div', { className: 'dc-banner', 'data-tone': hasRisk ? undefined : 'info', role: 'status', style: { marginBottom: compact ? '10px' : 0 } },
+      const isDoctor = placement === 'doctor'
+      const title = placement === 'onboarding'
+        ? `QQ 机器人 v${ver} 可选设置小提示`
+        : (isDoctor ? `QQ 机器人 v${ver} 插件设置已就绪` : `QQ 机器人 v${ver} 可选功能提醒`)
+      const bannerStyle = placement === 'onboarding'
+        ? { marginTop: '12px', marginBottom: 0 }
+        : { marginBottom: compact ? '10px' : 0 }
+      return h('div', {
+        className: 'dc-banner',
+        'data-tone': isDoctor ? 'ok' : 'info',
+        'data-placement': placement,
+        role: 'status',
+        style: bannerStyle,
+      },
         h('div', { style: { flex: 1, minWidth: 0 } },
-          h('div', { style: { fontWeight: 650 } }, `检测到 QQ 机器人插件 v${ver}：请重新检查「插件 → QQ 机器人 → 设置」`),
-          h('div', { style: { marginTop: '4px', lineHeight: 1.6 } },
-            '· 请关闭「群聊仅回复 @机器人的消息」（requireMention），否则在手机端开启的「可以看到全部的聊天内容」「不@也可以回复」可能不会生效；', h('br'),
-            '· 请开启「视觉理解」并选择「视觉模型」，否则在 QQ 内发送图片会出现「无法识图」等问题。'),
-          cfg ? h('div', { className: 'dc-row', style: { marginTop: '7px', gap: '6px' } },
-            h(Badge, { tone: requireMentionOn ? 'warn' : 'ok' }, requireMentionOn ? '群聊仅回复 @：已开启（建议关闭）' : '群聊仅回复 @：已关闭'),
-            h(Badge, { tone: visionReady ? 'ok' : 'warn' }, !cfg.visionEnabled
-              ? '视觉理解：未开启（将无法识图）'
-              : (!cfg.visionProvider || !cfg.visionModel ? '视觉模型：未选择（将无法识图）' : '视觉理解：已开启 · ' + cfg.visionModel)))
-            : (!compact ? h('div', { style: { marginTop: '4px', opacity: 0.85, fontSize: '11.5px' } }, '暂未读取到 QQ 机器人实时配置，请直接在 DSH 的 QQ 机器人插件设置页中核对。') : null)))
+          h('div', { style: { fontWeight: 650 } }, title),
+          isDoctor
+            ? h('div', { style: { marginTop: '4px', lineHeight: 1.6 } },
+              '「群聊免 @ 回复」与「视觉理解」两项可选功能均已开启，后续可随时在 DSH「插件 → QQ 机器人 → 设置」按需调整。')
+            : h('div', { style: { marginTop: '4px', lineHeight: 1.6 } },
+              '在 DSH「插件 → QQ 机器人 → 设置」里有两项常用可选设置，可以根据你的使用习惯按需选择：', h('br'),
+              '· 「群聊仅回复 @机器人的消息」：如果希望手机端设置的「可以看到全部聊天内容」「不@也可以回复」生效，可以按需关闭；习惯仅在被 @ 时回复则保持开启即可。', h('br'),
+              '· 「视觉理解」与「视觉模型」：如果希望机器人在 QQ 里识别图片，可以按需开启并选择模型；只聊文字的话不开启也没关系。'),
+          st.cfg ? h('div', { className: 'dc-row', style: { marginTop: '7px', gap: '6px' } },
+            h(Badge, { tone: st.freeReplyReady ? 'ok' : 'neutral' }, st.freeReplyReady ? '群聊免 @ 回复：已生效' : '群聊仅回复 @：当前开启（可按需关闭）'),
+            h(Badge, { tone: st.visionReady ? 'ok' : 'neutral' }, st.visionReady
+              ? ('视觉理解：已开启 · ' + st.cfg.visionModel)
+              : (st.cfg.visionEnabled ? '视觉理解：已开启，待选视觉模型' : '视觉理解：未开启（可按需开启）')))
+            : h('div', { style: { marginTop: '5px', opacity: 0.85, fontSize: '11.5px' } },
+              '暂未读取到实时配置，如需调整可直接前往 DSH「插件 → QQ 机器人 → 设置」查看。')))
     }
 
     /** 全局默认模型：写一次，QQ 消息和 B站 值班都用它（除非某个会话单独指定）。 */
@@ -3177,7 +3207,9 @@ window.__ModuleLoader__.load({
       const peerOfSession = (sid) => qqPeers.find((p) => p.boundSessionId === sid) || null
       const peerLabel = (p) => (p && p.scope === 'group' ? '群聊' : '私聊') + ' · ' + String((p && p.peerId) || '').slice(-8)
       const selectedTitle = selectedChat ? (((conversations.find((c) => c.id === selectedChat) || {}).title) || selectedChat) : ''
+      const qqbotPatch = mem && mem.qqbotPatch
       const qqbotConfigSummary = (mem && mem.qqService && mem.qqService.configSummary) || (qq && qq.configSummary) || null
+      const qqbotV056 = getQqbotV056Status(qqbotPatch, qqbotConfigSummary)
       const bindPeerPresetDefault = String(
         (bindPeerInfo && (bindPeerInfo.effectiveAgentPreset || bindPeerInfo.agentPreset))
         || effectiveDefaultPreset
@@ -3302,7 +3334,8 @@ window.__ModuleLoader__.load({
           h(OnboardingView, {
             wizardStep, setWizardStep, envOk, channelOk, personaOk, voiceOk, qqReady, biliLoggedIn: loggedIn,
             setupPlan, setupState, setupLogId, setSetupLogId, runAllSetup, loadSetup,
-            qqBind, qqBindPanel, qqBindRefresh, loginQr, loginState, qrStateText, loginStale, biliLogin,
+            qqBind, qqBindPanel, qqBindRefresh, qqbotPatch, qqbotConfigSummary,
+            loginQr, loginState, qrStateText, loginStale, biliLogin,
             projects, cwd, changeProject, draft, setDraft, setDirty, draftRef, dirty, hasDraft, savePersona, createPersona,
             tts, ttsForm, quickPickVoice, busy,
             onFinish: (targetTab) => finishOnboarding(targetTab || 'home'),
@@ -3392,7 +3425,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '字数：' + String((draft || '').length) + ' · 只影响语气与行事风格'))) : null,
 
           tab === 'chat' ? h('div', { className: 'dc-list', style: { gap: '16px' } },
-            h(QqbotV056Banner, { qqbotPatch: mem && mem.qqbotPatch, configSummary: qqbotConfigSummary }),
+            qqbotV056.hasPending ? h(QqbotV056Banner, { qqbotPatch, configSummary: qqbotConfigSummary, placement: 'chat' }) : null,
             h('div', { className: 'dc-grid two' },
               h(GlobalModelCard, {
                 modelsInfo, pick: globalPick, saved: globalModel && globalModel.saved, busy,
@@ -4161,10 +4194,14 @@ window.__ModuleLoader__.load({
               sub: '系统/硬件核心状态 + 五大内置引擎与 QQ 网关（已合并去重）',
               actions: h(Btn, { icon: 'refresh', disabled: busy['doctor-check'] || busy['doctor-install'] || busy['doctor-patch'], onClick: checkDoctor }, busy['doctor-check'] ? '体检中…' : '重新体检'),
             },
-              h(QqbotV056Banner, { qqbotPatch: mem && mem.qqbotPatch, configSummary: qqbotConfigSummary, compact: true }),
+              qqbotV056.active && qqbotV056.allReady
+                ? h(QqbotV056Banner, { qqbotPatch, configSummary: qqbotConfigSummary, placement: 'doctor', compact: true })
+                : null,
               h('div', { className: 'dc-checks' },
                 [
-                  ...(doctor && Array.isArray(doctor.checks) ? doctor.checks.filter((c) => c && !HIDDEN_DOCTOR_IDS.has(c.id)) : []),
+                  ...(doctor && Array.isArray(doctor.checks)
+                    ? doctor.checks.filter((c) => c && !HIDDEN_DOCTOR_IDS.has(c.id) && !(qqbotV056.active && qqbotV056.allReady && c.id === 'qqbot-v056-settings'))
+                    : []),
                   engineRow('agent-md', 'dsh-agent-md · 项目人格 / QQ 绑定', Boolean(agent), '已加载', ''),
                   engineRow('bili-scroll', 'dsh-bili-scroll · B站 值班', Boolean(bili), '已加载', ''),
                   engineRow('world', 'dsh-world · QQ 专属记忆', Boolean(world), '已加载', ''),
