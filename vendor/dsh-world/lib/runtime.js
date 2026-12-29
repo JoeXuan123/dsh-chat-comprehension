@@ -31,6 +31,26 @@ export function qqMirrorFileFor(baseFile, peer) {
     return `${base}-peer-${suffix}.md`;
 }
 /**
+ * Checks whether a session runs under the `blank` agent preset (checking the host's live `agentPresets`
+ * projection first so preset changes before turn 1 are respected, falling back to `session.header.agentPreset`).
+ */
+function isBlankPresetSession(ctx, session, agent) {
+    try {
+        const presets = typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined;
+        const fromProjection = typeof presets?.presetForSession === 'function' ? presets.presetForSession(session) : undefined;
+        if (typeof fromProjection === 'string' && fromProjection !== '')
+            return fromProjection === 'blank';
+        const fromHeader = session?.header?.agentPreset;
+        if (typeof fromHeader === 'string' && fromHeader !== '')
+            return fromHeader === 'blank';
+        const fromComposed = agent && typeof presets?.composedPreset === 'function' ? presets.composedPreset(agent.ctx) : undefined;
+        return fromComposed === 'blank';
+    }
+    catch {
+        return session?.header?.agentPreset === 'blank';
+    }
+}
+/**
  * The memory line: her conversations are archived as they happen, and every world session gets a memory
  * block of the newest turns at its start and after each successful compaction, never in between, so it stays
  * inside the provider-cached prefix. `home` archives the current home; `workspace` uses host membership. The memory block still
@@ -179,6 +199,8 @@ export function createWorldRuntime(ctx, config, store, world, memoryTurns = () =
                 const { agent, turn, step, signal } = payload;
                 // An empty first step ends the turn; any later step runs anyway, so adding to it is safe.
                 if (decision.kind !== 'enter' || (step === 1 && !decision.messages.length) || signal.aborted || !belongsToWorld(agent.session, config))
+                    return decision;
+                if (isBlankPresetSession(ctx, agent.session, agent))
                     return decision;
                 await attach(agent);
                 await archive.schedule(agent.id);

@@ -115,3 +115,61 @@ test('qqScope v2 isolates per-peer groups and qqMirrorFileFor isolates DM friend
   assert.equal(qqMirrorFileFor(base, 'legacy'), base);
   assert.equal(qqMirrorFileFor(base, ''), base);
 });
+
+test('workspace scope resolves DSH 0.4.0+ workspaces via defaultEnvironmentId and environments.mainDirectory', () => {
+  const ctx = new Context();
+  ctx.provide('workspaceRegistry', {
+    environments: {
+      mainDirectory: (id: string) => (id === 'env-room' ? 'room' : 'other'),
+    },
+    list: () => [
+      { defaultEnvironmentId: 'env-room', sessionIds: ['member-a', 'member-b'] },
+      { defaultEnvironmentId: 'env-other', sessionIds: ['unrelated'] },
+    ],
+  });
+  const includes = createArchiveSelection(ctx, 'workspace', () => false, 'room');
+  assert.equal(includes('member-a'), true);
+  assert.equal(includes('member-b'), true);
+  assert.equal(includes('unrelated'), false);
+});
+
+test('QQ scope skips recall memory injection when session runs under blank preset', async t => {
+  const requests: { sessionId?: string; messages: GenerateOptions['messages'] }[] = [];
+  const { ctx, root, cleanup } = await hostFixture(t, request => {
+    requests.push({ sessionId: request.sessionId, messages: request.messages });
+    return textResponse('ok');
+  });
+  const qqSessionsFile = join(root, 'qq-memory.json');
+  writeFileSync(qqSessionsFile, JSON.stringify({
+    version: 2,
+    peers: {
+      'qqbot:app1:c2c:U1': { current: 'qq-blank', sessions: ['qq-blank', 'qq-past'] },
+      'qqbot:app1:c2c:U2': { current: 'qq-chat', sessions: ['qq-chat', 'qq-past-2'] },
+    },
+  }), 'utf8');
+  const config = { worldId: 'fish', agentPreset: 'standard', timeZone: 'UTC', scope: 'qq' as const, qqSessionsFile };
+  const store = createArchiveStore({ ...config, root }); cleanup.push(() => store.close());
+  await store.commitRecords([
+    record('past-1', { sourceSessionId: 'qq-past', turnId: 'qq-past:1', occurredAt: '2026-10-25T01:00:00Z', content: 'SECRET_BLANK_MEMORY' }),
+    record('past-2', { sourceSessionId: 'qq-past-2', turnId: 'qq-past-2:1', occurredAt: '2026-10-25T01:00:00Z', content: 'CHAT_RECALL_MEMORY' }),
+  ]);
+  const user = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] });
+  const blankHandle = await ctx.agents.create({ sessionId: SessionId('qq-blank'), meta: { agentPreset: 'blank' }, agentOptions: { provider: 'test', model: 'test' } });
+  const chatHandle = await ctx.agents.create({ sessionId: SessionId('qq-chat'), meta: { agentPreset: 'chat' }, agentOptions: { provider: 'test', model: 'test' } });
+  const runtime = createWorldRuntime(ctx, config, store, {
+    prompt: { names: { companion: '鱼', partner: '我' } },
+    isHome: () => false,
+    archiveSession: (id: string) => ['qq-blank', 'qq-past', 'qq-chat', 'qq-past-2'].includes(id),
+  });
+  cleanup.push(() => runtime.stop());
+  await runtime.start();
+  blankHandle.agent.followup(user('hello in blank')); await blankHandle.agent.whenIdle();
+  chatHandle.agent.followup(user('hello in chat')); await chatHandle.agent.whenIdle();
+  const blankReq = requests.find(r => r.sessionId === 'qq-blank');
+  const chatReq = requests.find(r => r.sessionId === 'qq-chat');
+  assert.ok(blankReq, 'blank request recorded');
+  assert.ok(chatReq, 'chat request recorded');
+  assert.equal(blankReq.messages.some(m => m.source?.kind === 'dsh-world-history'), false, 'blank preset must not receive recall memory');
+  assert.equal(chatReq.messages.some(m => m.source?.kind === 'dsh-world-history'), true, 'chat preset should still receive recall memory');
+});
+

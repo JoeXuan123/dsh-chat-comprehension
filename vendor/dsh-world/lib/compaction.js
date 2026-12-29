@@ -145,6 +145,27 @@ export default class ToolFreeCompaction extends CompactionEngine {
             if (agent)
                 this.overflowRetries.delete(agent);
         });
+        const recoverOverflow = async (agent, signal, unrecovered) => {
+            const generation = agent.session.surface.replaceGeneration;
+            let result;
+            try {
+                result = await this.compactIfNeeded(agent, 'context-overflow', signal);
+            }
+            catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                if (!signal.aborted && agent.session.surface.replaceGeneration > generation) {
+                    ctx.logger.warn(`context-overflow compaction failed after durable surface progress: ${message}; retrying from the replacement surface`);
+                    return true;
+                }
+                ctx.logger.warn(`context-overflow compaction failed: ${message}; ${signal.aborted ? 'cancellation prevents retry' : unrecovered}`);
+                return false;
+            }
+            if (signal.aborted || agent.session.surface.replaceGeneration <= generation)
+                return false;
+            if (result)
+                log(result, 'context overflow recovery');
+            return true;
+        };
         ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
             if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted)
                 return next();
@@ -155,25 +176,34 @@ export default class ToolFreeCompaction extends CompactionEngine {
             const retries = this.overflowRetries.get(agent) ?? 0;
             if (retries >= this.policyFor(target).maxOverflowRetries)
                 return next();
-            const generation = agent.session.surface.replaceGeneration;
-            let result;
-            try {
-                result = await this.compactIfNeeded(agent, 'context-overflow', signal);
-            }
-            catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                if (!signal.aborted && agent.session.surface.replaceGeneration > generation) {
-                    ctx.logger.warn(`context-overflow compaction failed after durable surface progress: ${message}; retrying from the replacement surface`);
-                    this.overflowRetries.set(agent, retries + 1);
-                    return { kind: 'retry' };
-                }
-                ctx.logger.warn(`context-overflow compaction failed: ${message}; ${signal.aborted ? 'cancellation prevents retry' : 'preserving the original request error'}`);
+            if (!await recoverOverflow(agent, signal, 'preserving the original request error'))
                 return next();
-            }
-            if (signal.aborted || agent.session.surface.replaceGeneration <= generation)
+            this.overflowRetries.set(agent, retries + 1);
+            return { kind: 'retry' };
+        });
+        // DSH 0.4.0+ replaced `agent/request-error` with `agent/request-finish` (handles both context overflow
+        // and replies cut at a lowered output cap via `reason.kind === 'max-tokens' && reason.maxTokens !== undefined`).
+        ctx.on('agent/request-finish', async ({ agent, reason, signal }, next) => {
+            const cut = reason?.kind === 'max-tokens' && reason.maxTokens !== undefined;
+            const overflowed = (reason?.kind === 'error' || reason?.kind === 'aborted')
+                && reason.failure?.code === CONTEXT_WINDOW_EXCEEDED_CODE;
+            if ((!cut && !overflowed) || signal.aborted)
                 return next();
-            if (result)
-                log(result, 'context overflow recovery');
+            this.overflowAgents.set(agent.session, agent);
+            const target = routedTarget(agent.session);
+            if (!target)
+                return next();
+            const retries = this.overflowRetries.get(agent) ?? 0;
+            if (retries >= this.policyFor(target).maxOverflowRetries)
+                return next();
+            if (cut) {
+                if (!selectWholeRange(agent.session, this.ctx.tokenMeter.measure(agent.session)))
+                    return next();
+                this.overflowRetries.set(agent, retries + 1);
+                return { kind: 'retry', beforeResend: async () => { await recoverOverflow(agent, signal, 'sending the request again unchanged'); } };
+            }
+            if (!await recoverOverflow(agent, signal, 'preserving the original request error'))
+                return next();
             this.overflowRetries.set(agent, retries + 1);
             return { kind: 'retry' };
         });

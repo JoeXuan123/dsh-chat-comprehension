@@ -139,3 +139,29 @@ test('her own alarm messages stay in the summarized input and the instruction sa
   const instruction = JSON.stringify(input.find(message => message.source?.kind === 'dsh-world-summary-input')!.content);
   assert.ok(instruction.includes('以【我的时间】（较早的是【你的时间】）开头的消息是你自己定的闹钟和留给自己的话，不是用户说的话；把它们当作你自己的安排来记，不要算作用户发言。'));
 });
+test('automatic context-overflow recovery compacts and retries across both DSH 0.3 (agent/request-error) and DSH 0.4+ (agent/request-finish)', async t => {
+  let summaries = 0;
+  let conversationCalls = 0;
+  const { ctx, errors } = await hostFixture(t, async function* (request) {
+    if (request.purpose === 'compaction') { summaries += 1; yield* textResponse('溢出后的精炼摘要。'); return; }
+    conversationCalls += 1;
+    if (conversationCalls === 2) {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'context too long' } } };
+      return;
+    }
+    yield* textResponse(conversationCalls === 1 ? 'reply ' + 'detail '.repeat(100) : 'recovered answer');
+  });
+  await ctx.plugin(TokenMeter).await();
+  await ctx.plugin(ToolFreeCompaction, { auto: true, timeZone: 'UTC', headroomTokens: 0, thresholdRatio: 0.99, maxTokens: 128 }).await();
+  const handle = await ctx.agents.create({ sessionId: SessionId('overflow-e2e'), meta: { agentPreset: 'companion' }, agentOptions: { provider: 'test', model: 'test' } });
+  handle.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'first turn ' + 'context '.repeat(100) }] }));
+  await handle.agent.whenIdle();
+  handle.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'second turn triggers overflow' }] }));
+  await handle.agent.whenIdle();
+  assert.equal(errors.length, 0);
+  assert.equal(summaries, 1);
+  assert.equal(conversationCalls, 3);
+  assert.match(JSON.stringify(handle.agent.session.deriveMessages()), /溢出后的精炼摘要/);
+  assert.match(JSON.stringify(handle.agent.session.deriveMessages()), /recovered answer/);
+});
+

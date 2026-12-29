@@ -46,8 +46,9 @@ test('real host sends A memory in B once, keeps it across a same-step retry, and
   a.agent.followup(user('remember exact words')); await a.agent.whenIdle(); await world.flush();
   const b = await ctx.agents.create({ sessionId: SessionId('b'), meta: { agentPreset: 'companion' }, agentOptions: { provider: 'test', model: 'test' } });
   retry = true;
-  const dispose = ctx.on('agent/request-error', async () => ({ kind: 'retry' }));
-  b.agent.followup(user('hello again')); await b.agent.whenIdle(); dispose(); await world.flush();
+  const disposeErr = ctx.on('agent/request-error', async () => ({ kind: 'retry' }));
+  const disposeFin = (ctx as unknown as { on(e: string, fn: (p: { reason?: { kind?: string } }, next: () => Promise<unknown>) => Promise<unknown>): () => void }).on('agent/request-finish', async ({ reason }, next) => (reason?.kind === 'error' ? { kind: 'retry' } : next()));
+  b.agent.followup(user('hello again')); await b.agent.whenIdle(); disposeErr(); disposeFin(); await world.flush();
   assert.equal(requests.length, 3);
   for (const request of requests.slice(1)) {
     assert.ok(textOf(request).includes('remember exact words') && textOf(request).includes('visible reply'));
@@ -157,7 +158,14 @@ test('unload, reload, restored sessions and fork inheritance preserve IDs withou
   store = createArchiveStore({ ...config, root }); world = createWorldRuntime(ctx, config, store); await world.start();
   a = await ctx.agents.resume({ resumeSessionId: SessionId('original'), agentOptions: options });
   a.agent.followup(user('second exact message')); await a.agent.whenIdle(); await world.flush();
-  const b = await ctx.agents.create({ sessionId: SessionId('branch'), meta: { agentPreset: 'companion', parentSession: SessionId('original'), isSeeded: true }, seed, inheritedEventCount: seed.length as never, agentOptions: options });
+  const agentsApi = ctx.agents as unknown as {
+    create: typeof ctx.agents.create;
+    createFromData?: (data: unknown, opts: { agentOptions: typeof options }) => ReturnType<typeof ctx.agents.create>;
+  };
+  const sessionData = (a.agent.session as unknown as { data?: { fork?: (id: ReturnType<typeof SessionId>, opts: { at: number; meta: { agentPreset: string } }) => Promise<unknown> } }).data;
+  const b = typeof agentsApi.createFromData === 'function' && typeof sessionData?.fork === 'function'
+    ? await agentsApi.createFromData(await sessionData.fork(SessionId('branch'), { at: seed.length - 1, meta: { agentPreset: 'companion' } }), { agentOptions: options })
+    : await ctx.agents.create({ sessionId: SessionId('branch'), meta: { agentPreset: 'companion', parentSession: SessionId('original'), isSeeded: true }, seed, inheritedEventCount: seed.length as never, agentOptions: options });
   b.agent.followup(user('branch own message')); await b.agent.whenIdle(); await world.flush();
   assert.equal(errors.length, 0);
   assert.equal((await store.readPage({ worldId: 'fish', limit: 100 })).records.length, 6);
@@ -189,6 +197,7 @@ test('overflow remains eligible for host recovery and reports an explicit capaci
   const { ctx, root, cleanup, errors } = await hostFixture(t, async function* () { calls++; yield { type: 'finish', reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'provider context exceeded' } } }; });
   const store = createArchiveStore({ ...config, root }); const world = createWorldRuntime(ctx, config, store); await world.start(); cleanup.push(() => world.stop().finally(() => store.close()));
   ctx.on('agent/request-error', async () => calls < 2 ? { kind: 'retry' } : undefined);
+  (ctx as unknown as { on(e: string, fn: (p: { reason?: { kind?: string } }, next: () => Promise<unknown>) => Promise<unknown>): () => void }).on('agent/request-finish', async ({ reason }, next) => (reason?.kind === 'error' && calls < 2 ? { kind: 'retry' } : next()));
   const handle = await ctx.agents.create({ sessionId: SessionId('capacity'), meta: { agentPreset: 'companion' }, agentOptions: { provider: 'test', model: 'test' } });
   handle.agent.followup(user('too large')); await handle.agent.whenIdle();
   assert.equal(calls, 2);

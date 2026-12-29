@@ -16,6 +16,7 @@
  */
 
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { appendFileSync, promises as fs } from 'node:fs'
 import path from 'node:path'
 
@@ -43,7 +44,7 @@ import {
   statePath,
   writeTextFile,
 } from './persona.js'
-import { bindQqPeer, parsePeerKey, qqStatus, readBindings, readQqPeers, resetQqPeerSession, syncQqMemoryWithPeers, syncQqModelOverride, unbindQqPeer } from './qq.js'
+import { bindQqPeer, parsePeerKey, qqStatus, readBindings, readQqPeers, readQqPrefs, resetQqPeerSession, syncQqMemoryWithPeers, syncQqModelOverride, syncQqPresetOverride, unbindQqPeer } from './qq.js'
 import {
   composeChatPersona,
   listChats,
@@ -57,6 +58,17 @@ import {
 } from './chat-persona.js'
 import { chatModelForSession, globalModel, listChatModels, readChatModels, removeChatModel, saveChatModel } from './chat-models.js'
 import { chatWorkspaceOf, listChatWorkspaces, saveChatWorkspace } from './chat-workspaces.js'
+import {
+  DEFAULT_QQ_PRESET,
+  chatPresetOf,
+  isValidPresetId,
+  listDshPresets,
+  readCompanionPreset,
+  resolveEffectiveDefaultPreset,
+  resolveEffectivePeerPreset,
+  saveChatPreset,
+  sessionPresetOf,
+} from './chat-presets.js'
 
 export const name = 'agent-md'
 
@@ -446,9 +458,29 @@ export function apply(ctx) {
         name: 'agent-md:persona',
         // 200 段之后（VCP 视觉协议 200 之后、记忆快照之后）：人格是「你是谁」，
         // 放在能力说明之后更贴近用户消息，同时不与既有段抢位。
+        // required: true 让聊天模式（chat，includeRuntimeContext: false）也能正常注入 QQ/项目人格；
+        // blank（空白模式）在下方显式返回空串，保证空白模式零人格注入。
         order: 260,
+        required: true,
         text: (context) => {
           if (!config.enabled) return ''
+          const session = context?.agent?.session || context?.session || null
+          let activePreset = ''
+          try {
+            const ap = typeof ctx.get === 'function' ? ctx.get('agentPresets') : ctx.agentPresets
+            if (ap && session && typeof ap.presetForSession === 'function') {
+              const projected = ap.presetForSession(session)
+              if (typeof projected === 'string' && projected.trim() !== '') activePreset = projected.trim()
+            }
+            if (activePreset === '' && ap && context?.agent?.ctx && typeof ap.composedPreset === 'function') {
+              const composedPreset = ap.composedPreset(context.agent.ctx)
+              if (typeof composedPreset === 'string' && composedPreset.trim() !== '') activePreset = composedPreset.trim()
+            }
+          } catch { /* ignore */ }
+          if (activePreset === '' && typeof session?.header?.agentPreset === 'string') {
+            activePreset = session.header.agentPreset.trim()
+          }
+          if (activePreset === 'blank') return ''
           const cwd = context?.agent?.session?.header?.cwd
           const resolvedCwd = typeof cwd === 'string' ? cwd : ''
           const sessionId = String(context?.agent?.id || context?.agent?.session?.id || '')
@@ -558,6 +590,7 @@ export function apply(ctx) {
           const resolved = cwd === '' ? null : resolveProjectPersona(cwd, config.localNames)
           const stored = cwd === '' ? null : slugFor(cwd)
           const composed = composePersona({ cwd, config })
+          const roster = await listDshPresets(ctx)
           return sendJson(res, 200, {
             enabled: config.enabled,
             includeGlobal: config.includeGlobal,
@@ -588,7 +621,7 @@ export function apply(ctx) {
             injectLog: injectLog.slice(-5).reverse(),
             templates: listTemplates(),
             // QQ 网关联动：这个进程有没有加载网关、记下了哪些 QQ 账号、绑到了哪个对话
-            qq: qqStatus(ctx),
+            qq: qqStatus(ctx, roster),
           })
         }
 
@@ -834,6 +867,8 @@ export function apply(ctx) {
         // ---- 按 QQ 会话分开的人格 / 模型（2026-11-07）----
         if (route === '/chats' && req.method === 'GET') {
           syncChatRegistry()
+          const roster = await listDshPresets(ctx)
+          const savedDefaultPreset = readCompanionPreset().agentPreset
           const providers = (() => {
             try {
               const list = typeof ctx.llm?.listProviders === 'function' ? ctx.llm.listProviders() : []
@@ -850,7 +885,11 @@ export function apply(ctx) {
           return sendJson(res, 200, {
             enabled: config.chatPersonaEnabled !== false,
             modelEnabled: config.chatModelEnabled !== false,
-            chats: listChats().map((c) => ({ ...c, cwd: chatWorkspaceOf(c.peerKey) })),
+            defaultPreset: DEFAULT_QQ_PRESET,
+            savedDefaultPreset,
+            effectiveDefaultPreset: resolveEffectiveDefaultPreset(roster, savedDefaultPreset),
+            presets: roster.presets,
+            chats: enrichChatRows(ctx, roster, savedDefaultPreset),
             models: listChatModels(),
             workspaces: (() => { try { return listWorkspaces() } catch { return [] } })(),
             providers,
@@ -863,12 +902,14 @@ export function apply(ctx) {
           const peerKey = String(body.peerKey || '')
           if (typeof body.text !== 'string') throw Object.assign(new Error('缺少 text'), { status: 400 })
           const saved = saveChatPersona(peerKey, body.text)
-          return sendJson(res, 200, { ok: true, ...saved, chats: listChats() })
+          const roster = await listDshPresets(ctx)
+          return sendJson(res, 200, { ok: true, ...saved, chats: enrichChatRows(ctx, roster) })
         }
         if (route === '/chats/persona/delete' && req.method === 'POST') {
           const body = await readBody(req)
           const removed = removeChatPersona(String(body.peerKey || ''))
-          return sendJson(res, 200, { ...removed, chats: listChats() })
+          const roster = await listDshPresets(ctx)
+          return sendJson(res, 200, { ...removed, chats: enrichChatRows(ctx, roster) })
         }
         if (route === '/chats/workspace' && req.method === 'POST') {
           const body = await readBody(req)
@@ -879,10 +920,109 @@ export function apply(ctx) {
           // 让网关把会话 fork / 重建到新工作区，下一次消息就落在这里。
           // 值没变就不折腾会话（避免同一个工作区被反复重建）。
           const applied = saved.cwd === before ? { ok: true, unchanged: true } : await resetQqPeerSession(ctx, peerKey)
+          const roster = await listDshPresets(ctx)
           return sendJson(res, 200, {
             ...saved,
             applied,
-            chats: listChats().map((c) => ({ ...c, cwd: chatWorkspaceOf(c.peerKey) })),
+            chats: enrichChatRows(ctx, roster),
+          })
+        }
+        if (route === '/chats/preset' && req.method === 'POST') {
+          const body = await readBody(req)
+          const peerKey = String(body.peerKey || '').trim()
+          if (parsePeerKey(peerKey) === null) throw Object.assign(new Error('非法或缺少 peerKey'), { status: 400 })
+          const wanted = String(body.agentPreset ?? '').trim()
+          if (wanted !== '' && !isValidPresetId(wanted)) {
+            throw Object.assign(new Error(`非法的模式 ID：${wanted.slice(0, 64)}`), { status: 400 })
+          }
+          const roster = await listDshPresets(ctx)
+          if (wanted !== '' && roster.supported) {
+            const found = roster.presets.find((p) => p.id === wanted)
+            if (!found) throw Object.assign(new Error(`DSH 里没有模式：${wanted}`), { status: 400 })
+            if (found.broken) throw Object.assign(new Error(`模式 ${wanted} 加载失败：${found.broken}`), { status: 400 })
+          }
+          const saved = saveChatPreset(peerKey, wanted)
+          const sync = await syncQqPresetOverride(ctx, peerKey, saved.agentPreset)
+          const savedDefaultPreset = readCompanionPreset().agentPreset
+          return sendJson(res, 200, {
+            ok: true,
+            peerKey,
+            agentPreset: saved.agentPreset,
+            effectiveAgentPreset: resolveEffectivePeerPreset(peerKey, roster, savedDefaultPreset),
+            synced: sync.ok,
+            via: sync.via,
+            chats: enrichChatRows(ctx, roster, savedDefaultPreset),
+          })
+        }
+        if (route === '/chats/new-session' && req.method === 'POST') {
+          const body = await readBody(req)
+          const peerKey = String(body.peerKey ?? '').trim()
+          if (peerKey !== '' && parsePeerKey(peerKey) === null) {
+            throw Object.assign(new Error(`不是合法的 QQ peer key：${peerKey}`), { status: 400 })
+          }
+          const roster = await listDshPresets(ctx)
+          const savedDefaultPreset = readCompanionPreset().agentPreset
+          const requestedPreset = String(body.agentPreset ?? '').trim()
+          let targetPreset = ''
+          if (requestedPreset !== '') {
+            if (!isValidPresetId(requestedPreset)) {
+              throw Object.assign(new Error(`非法的模式 ID：${requestedPreset.slice(0, 64)}`), { status: 400 })
+            }
+            if (roster.supported) {
+              const found = roster.presets.find((p) => p.id === requestedPreset)
+              if (!found) throw Object.assign(new Error(`DSH 里没有模式：${requestedPreset}`), { status: 400 })
+              if (found.broken) throw Object.assign(new Error(`模式 ${requestedPreset} 加载失败：${found.broken}`), { status: 400 })
+            }
+            targetPreset = requestedPreset
+          } else {
+            targetPreset = peerKey !== ''
+              ? resolveEffectivePeerPreset(peerKey, roster, savedDefaultPreset)
+              : resolveEffectiveDefaultPreset(roster, savedDefaultPreset)
+          }
+
+          const requestedWorkspaceId = String(body.workspaceId ?? '').trim()
+          const requestedCwd = String(body.cwd ?? '').trim()
+          if (requestedCwd !== '') {
+            if (/^\\\\/.test(requestedCwd) || /[\r\n\0]/.test(requestedCwd) || !path.isAbsolute(requestedCwd)) {
+              throw Object.assign(new Error('cwd 必须是合法的绝对路径'), { status: 400 })
+            }
+          }
+          const created = await createDshSessionForChat(ctx, {
+            peerKey,
+            cwd: requestedCwd,
+            workspaceId: requestedWorkspaceId,
+            agentPreset: targetPreset,
+            roster,
+          })
+
+          let boundResult = null
+          if (peerKey !== '') {
+            const perPeerModel = readChatModels()[peerKey]
+            const modelPick = (perPeerModel && perPeerModel.provider && perPeerModel.model)
+              ? perPeerModel
+              : globalModel()
+            if (modelPick) applySessionModelNow(ctx, created.sessionId, modelPick)
+            boundResult = await bindQqPeer(ctx, {
+              peerKey,
+              sessionId: created.sessionId,
+              cwd: created.cwd,
+            })
+          }
+
+          return sendJson(res, 200, {
+            ok: true,
+            sessionId: created.sessionId,
+            agentPreset: created.agentPreset,
+            cwd: created.cwd,
+            bound: peerKey !== '',
+            ...(peerKey !== '' ? {
+              peerKey,
+              previousSessionId: boundResult.previousSessionId,
+              reload: boundResult.reload?.ok === true,
+              reloadDetail: boundResult.reload,
+              qq: qqStatus(ctx, roster),
+              chats: enrichChatRows(ctx, roster, savedDefaultPreset),
+            } : {}),
           })
         }
         if (route === '/chats/model' && req.method === 'POST') {
@@ -918,7 +1058,8 @@ export function apply(ctx) {
           })
         }
         if (route === '/qq' && req.method === 'GET') {
-          return sendJson(res, 200, { qq: qqStatus(ctx) })
+          const roster = await listDshPresets(ctx)
+          return sendJson(res, 200, { qq: qqStatus(ctx, roster) })
         }
 
         if (route === '/qq/bind' && req.method === 'POST') {
@@ -927,7 +1068,8 @@ export function apply(ctx) {
           if (!/^[A-Za-z0-9._:-]{1,160}$/.test(sessionId)) {
             throw Object.assign(new Error('缺少或非法的 sessionId'), { status: 400 })
           }
-          const status = qqStatus(ctx)
+          const roster = await listDshPresets(ctx)
+          const status = qqStatus(ctx, roster)
           if (status.installed !== true) {
             throw Object.assign(new Error('这个 DSH 进程没有加载 QQ 网关（@tencent-connect/dsh-qqbot）——先把网关装进网页 profile 并重启，再来绑定。'), { status: 409 })
           }
@@ -953,13 +1095,14 @@ export function apply(ctx) {
             sessionId,
             previousSessionId: result.previousSessionId,
             reload: result.reload,
-            qq: qqStatus(ctx),
+            qq: qqStatus(ctx, roster),
           })
         }
 
         if (route === '/qq/unbind' && req.method === 'POST') {
           const body = await readBody(req)
-          const status = qqStatus(ctx)
+          const roster = await listDshPresets(ctx)
+          const status = qqStatus(ctx, roster)
           let peerKey = String(body.peerKey ?? '').trim()
           if (peerKey === '') {
             const bound = (Array.isArray(status.peers) ? status.peers : []).filter((p) => p.binding !== null && p.binding !== undefined)
@@ -979,7 +1122,7 @@ export function apply(ctx) {
             peerKey,
             restoredSessionId: result.restoredSessionId,
             reload: result.reload,
-            qq: qqStatus(ctx),
+            qq: qqStatus(ctx, roster),
           })
         }
 
@@ -1062,3 +1205,175 @@ function applyChatModelNow(ctx, peerKey, selection) {
     return false
   }
 }
+
+/** 对指定 sessionId 的活跃 agent 立即应用模型选择；返回是否成功。 */
+function applySessionModelNow(ctx, sessionId, selection) {
+  try {
+    if (!sessionId || !selection || !selection.provider || !selection.model) return false
+    let agents = null
+    try { agents = typeof ctx.get === 'function' ? ctx.get('agents') : null } catch { agents = null }
+    if (!agents) { try { agents = ctx.agents || null } catch { agents = null } }
+    const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : null
+    if (!agent || !agent.model || typeof agent.model.select !== 'function') return false
+    agent.model.select(selection.reasoningEffort
+      ? { provider: selection.provider, model: selection.model, reasoningEffort: selection.reasoningEffort }
+      : { provider: selection.provider, model: selection.model })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 给 listChats() 补上工作区、模式覆盖、生效模式与活跃会话模式。 */
+function enrichChatRows(ctx, roster = null, savedDefaultPreset = readCompanionPreset().agentPreset) {
+  const prefs = readQqPrefs()
+  return listChats().map((c) => {
+    const override = chatPresetOf(c.peerKey) || (typeof prefs.presets[c.peerKey] === 'string' ? prefs.presets[c.peerKey].trim() : '')
+    const overrideUsable = override !== '' && (!roster || roster.supported !== true || (Array.isArray(roster.presets) && roster.presets.some((p) => p.id === override && !p.broken)))
+    const effectiveAgentPreset = overrideUsable
+      ? override
+      : resolveEffectivePeerPreset(c.peerKey, roster, savedDefaultPreset)
+    return {
+      ...c,
+      cwd: chatWorkspaceOf(c.peerKey),
+      agentPreset: override,
+      effectiveAgentPreset,
+      sessionAgentPreset: sessionPresetOf(ctx, c.sessionId),
+    }
+  })
+}
+
+/** 读宿主 Workspace 实体的目录路径（兼容 DSH 0.2/0.3 ws.path 与 DSH 0.4+ environments.mainDirectory）。 */
+function workspaceEntityPath(registry, ws) {
+  if (!ws || typeof ws !== 'object') return ''
+  if (typeof ws.path === 'string' && ws.path.trim() !== '') return ws.path.trim()
+  if (typeof ws.defaultEnvironmentId === 'string' && ws.defaultEnvironmentId !== '' && registry?.environments?.mainDirectory) {
+    try {
+      const dir = registry.environments.mainDirectory(ws.defaultEnvironmentId)
+      if (typeof dir === 'string' && dir.trim() !== '') return dir.trim()
+    } catch { /* ignore */ }
+  }
+  return ''
+}
+
+/**
+ * 按指定 DSH 模式（agentPreset）与工作区/目录创建一个全新会话：
+ *   1. 优先走宿主 `sessionController.create({ workspaceId | cwd, agentPreset })`（Web/Desktop）；
+ *   2. 缺失 sessionController 时（如 headless）退回 `agents.create` + `agentPresets.mount`。
+ */
+async function createDshSessionForChat(ctx, { peerKey = '', cwd = '', workspaceId = '', agentPreset = '', roster = null } = {}) {
+  const registry = (() => {
+    try { return (typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : ctx.workspaceRegistry) || null } catch { return null }
+  })()
+
+  let resolvedWorkspaceId = ''
+  let resolvedCwd = String(cwd || '').trim()
+
+  if (workspaceId) {
+    let ws = null
+    if (registry && typeof registry.get === 'function') {
+      try { ws = registry.get(workspaceId) || null } catch { ws = null }
+    }
+    if (!ws && registry && typeof registry.list === 'function') {
+      try {
+        ws = (registry.list() || []).find((item) => item && String(item.id || '') === workspaceId) || null
+      } catch { ws = null }
+    }
+    if (ws) {
+      resolvedWorkspaceId = String(ws.id || workspaceId)
+      const wsPath = workspaceEntityPath(registry, ws)
+      if (wsPath !== '') resolvedCwd = wsPath
+    } else if (!registry || (typeof registry.get !== 'function' && typeof registry.list !== 'function')) {
+      // 宿主未暴露 workspaceRegistry 时原样透传 workspaceId 给 sessionController.create
+      resolvedWorkspaceId = workspaceId
+    }
+  }
+
+  if (resolvedCwd === '' && peerKey !== '') {
+    resolvedCwd = chatWorkspaceOf(peerKey) || qqStatus(ctx, roster).gatewayCwd || ''
+  }
+  if (resolvedCwd === '') {
+    const existing = listWorkspaces()
+    resolvedCwd = (existing[0] && existing[0].cwd) || process.cwd()
+  }
+
+  // 若未传 workspaceId，尽量匹配或创建对应工作区，让新会话立刻出现在 DSH 左侧工作区列表中
+  if (resolvedWorkspaceId === '' && resolvedCwd !== '' && registry) {
+    const wantKey = normalizePathKey(resolvedCwd)
+    if (typeof registry.list === 'function') {
+      try {
+        for (const ws of registry.list() || []) {
+          const wsPath = workspaceEntityPath(registry, ws)
+          if (wsPath && normalizePathKey(wsPath) === wantKey) {
+            resolvedWorkspaceId = String(ws.id || '')
+            resolvedCwd = wsPath
+            break
+          }
+        }
+      } catch { /* ignore */ }
+    }
+    if (resolvedWorkspaceId === '' && typeof registry.create === 'function') {
+      try {
+        await fs.mkdir(resolvedCwd, { recursive: true })
+        const createdWs = await registry.create(resolvedCwd)
+        if (createdWs && createdWs.id) resolvedWorkspaceId = String(createdWs.id)
+      } catch { /* 建工作区失败不阻断，直接用 cwd 建会话 */ }
+    }
+  }
+
+  const usePreset = Boolean(roster && roster.supported && agentPreset)
+
+  // 1) 首选：sessionController.create（自动处理 workspace attach、preset resolve/mount 与持久化）
+  let sessionController = null
+  try { sessionController = (typeof ctx.get === 'function' ? ctx.get('sessionController') : ctx.sessionController) || null } catch { sessionController = null }
+  if (sessionController && typeof sessionController.create === 'function') {
+    const req = {
+      ...(resolvedWorkspaceId !== '' ? { workspaceId: resolvedWorkspaceId } : { cwd: resolvedCwd }),
+      ...(usePreset ? { agentPreset } : {}),
+    }
+    const created = await sessionController.create(req)
+    return {
+      sessionId: String(created.sessionId),
+      agentPreset: typeof created.agentPreset === 'string' ? created.agentPreset : (usePreset ? agentPreset : ''),
+      cwd: resolvedCwd,
+    }
+  }
+
+  // 2) 兜底：无 sessionController 时走 agents.create + agentPresets.mount
+  let agents = null
+  try { agents = (typeof ctx.get === 'function' ? ctx.get('agents') : ctx.agents) || null } catch { agents = null }
+  if (!agents || typeof agents.create !== 'function') {
+    throw Object.assign(new Error('当前 DSH 宿主不支持创建会话（缺少 sessionController / agents 服务）'), { status: 503 })
+  }
+  await fs.mkdir(resolvedCwd, { recursive: true })
+  const sessionId = `session-${randomUUID()}`
+  let presetId = ''
+  let setup = undefined
+  if (usePreset) {
+    const ap = (typeof ctx.get === 'function' ? ctx.get('agentPresets') : ctx.agentPresets) || null
+    if (ap && typeof ap.resolve === 'function' && typeof ap.mount === 'function') {
+      const resolved = await ap.resolve(agentPreset)
+      if (resolved && resolved.broken) throw Object.assign(new Error(`模式 ${agentPreset} 加载失败：${resolved.broken}`), { status: 400 })
+      presetId = String((resolved && resolved.id) || agentPreset)
+      setup = async (agentCtx) => {
+        await ap.mount(agentCtx, presetId)
+      }
+    }
+  }
+  const route = resolveDefaultRouteForChat(ctx) || { provider: 'deepseek-official', model: 'deepseek-flash' }
+  await agents.create({
+    sessionId,
+    agentOptions: route,
+    meta: {
+      cwd: resolvedCwd,
+      ...(presetId !== '' ? { agentPreset: presetId } : {}),
+    },
+    ...(setup ? { setup } : {}),
+  })
+  return {
+    sessionId,
+    agentPreset: presetId,
+    cwd: resolvedCwd,
+  }
+}
+
