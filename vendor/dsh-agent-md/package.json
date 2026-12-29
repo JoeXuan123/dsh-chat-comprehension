@@ -26,8 +26,8 @@
     "README.md"
   ],
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.1",
-    "react": "^18.3.1"
+    "@deepseek-ai/cordis": ">=4.0.1-rc.1",
+    "react": "^18.3.1 || ^19.0.0"
   },
   "dsh": {
     "bundle": {

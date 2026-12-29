@@ -359,15 +359,33 @@ export function decodeSessionDirName(name) {
   return trimmed === '' ? '/' : `/${trimmed}`
 }
 
-/** 读 DSH 的工作区表（坏文件回退空表：列工作区失败不能拖垮设置页）。 */
+/** 读 DSH 的工作区表（兼容 DSH 0.2/0.3 v2 与 DSH 0.4+ v3 environments；坏文件回退空表）。 */
 export function readWorkspaceStore() {
   const raw = readTextFile(workspaceStorePath())
   if (raw === null) return []
   try {
     const parsed = JSON.parse(raw)
-    const table = parsed !== null && typeof parsed === 'object' && parsed.tables !== undefined ? parsed.tables.workspaces : undefined
+    const tables = parsed !== null && typeof parsed === 'object' ? parsed.tables : undefined
+    const table = tables !== null && tables !== undefined && typeof tables === 'object' ? tables.workspaces : undefined
     if (table === null || table === undefined || typeof table !== 'object') return []
-    return Object.values(table).filter((w) => w !== null && typeof w === 'object' && typeof w.path === 'string' && w.path.trim() !== '')
+    const envs = tables.environments !== null && tables.environments !== undefined && typeof tables.environments === 'object'
+      ? tables.environments
+      : {}
+    const out = []
+    for (const w of Object.values(table)) {
+      if (w === null || typeof w !== 'object') continue
+      let resolvedPath = typeof w.path === 'string' && w.path.trim() !== '' ? w.path : ''
+      if (resolvedPath === '' && typeof w.defaultEnvironmentId === 'string' && w.defaultEnvironmentId !== '') {
+        const env = envs[w.defaultEnvironmentId]
+        const firstResource = env && Array.isArray(env.resources) ? env.resources[0] : null
+        if (firstResource && typeof firstResource.path === 'string' && firstResource.path.trim() !== '') {
+          resolvedPath = firstResource.path
+        }
+      }
+      if (resolvedPath === '') continue
+      out.push(w.path === resolvedPath ? w : { ...w, path: resolvedPath })
+    }
+    return out
   } catch {
     return []
   }

@@ -28,6 +28,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { agentsRoot } from './persona.js'
+import { chatPresetOf, readCompanionPreset, resolveEffectivePeerPreset, sessionPresetOf } from './chat-presets.js'
 
 /** QQ 网关插件在 profile 里的条目 id（bundle 补丁里写死的）。 */
 export const QQ_ENTRY_ID = 'im-qqbot'
@@ -462,6 +463,59 @@ export async function syncQqModelOverride(ctx, peerKey, route) {
 }
 
 /**
+ * 把「这个 QQ 聊天用哪个 DSH 模式」写进网关自己的 per-peer 覆盖表（prefs.presets）。
+ * @param {string} peerKey `qqbot:<appId>:<scope>:<peerId>`
+ * @param {string} presetId 空串表示清除覆盖（回到 QQ 默认模式）
+ */
+export function setQqPresetOverride(peerKey, presetId) {
+  const key = String(peerKey || '')
+  if (parsePeerKey(key) === null) return false
+  const prefs = readQqPrefs()
+  const clean = String(presetId || '').trim()
+  if (clean !== '') prefs.presets[key] = clean
+  else delete prefs.presets[key]
+  writeQqPrefs(prefs)
+  return true
+}
+
+/**
+ * 与运行中的 QQ 网关同步 per-peer 模式覆盖（防直写 model-prefs.json 被内存 PrefsStore 覆写）：
+ *   1. 优先调 companionQq.setPresetOverride(peerKey, presetId)（补丁 v9，零断连）；
+ *   2. 老版补丁没有该方法时：网关运行中则先停、写盘、重启让 PrefsStore 重新加载；否则直接写盘。
+ * @returns {Promise<{ok: boolean, via: string, presetId: string, effectivePreset: string}>}
+ */
+export async function syncQqPresetOverride(ctx, peerKey, presetId) {
+  const key = String(peerKey || '')
+  if (parsePeerKey(key) === null) return { ok: false, via: 'invalid', presetId: '', effectivePreset: '' }
+  const clean = String(presetId || '').trim()
+  try {
+    const qq = serviceOf(ctx, 'companionQq')
+    if (qq && typeof qq.setPresetOverride === 'function') {
+      const res = await qq.setPresetOverride(key, clean)
+      if (res && res.ok) {
+        return {
+          ok: true,
+          via: 'companionQq',
+          presetId: typeof res.presetId === 'string' ? res.presetId : clean,
+          effectivePreset: typeof res.effectivePreset === 'string' ? res.effectivePreset : '',
+        }
+      }
+    }
+  } catch { /* 老版补丁或服务暂不可用，降级到停/写/启或写盘 */ }
+  try {
+    const { entry } = findQqEntry(ctx)
+    const phase = gatewayPhase(entry)
+    const active = phase === 'active' || phase === 'loading'
+    if (active) await stopGatewayEntry(entry)
+    const wrote = setQqPresetOverride(key, clean)
+    if (active) await startGatewayEntry(ctx, entry)
+    return { ok: wrote, via: active ? 'reload' : 'disk', presetId: clean, effectivePreset: '' }
+  } catch {
+    return { ok: false, via: 'error', presetId: clean, effectivePreset: '' }
+  }
+}
+
+/**
  * 让人格 / 工作区改动立刻作用到这个 QQ 聊天：
  *   1. 网关补丁 v6 有 companionQq.resetSession 时，让它 fork 到新目录（保留历史）；
  *   2. 没有的话退回「换一个新的 sessionId + 重启网关」，下一条消息会按新工作区新建会话
@@ -680,17 +734,56 @@ function entryConfig(entry) {
 }
 
 /**
+ * 读取 QQ 网关的非敏感配置摘要（给 v0.5.6+ 设置提醒与体检使用）。
+ * 优先走补丁 v9 的 companionQq.getConfigSummary()；老补丁回落读 loader entry config。
+ */
+export function qqBotConfigSummary(ctx) {
+  try {
+    const qq = serviceOf(ctx, 'companionQq')
+    if (qq && typeof qq.getConfigSummary === 'function') {
+      const s = qq.getConfigSummary()
+      if (s && typeof s === 'object') {
+        return {
+          requireMention: typeof s.requireMention === 'boolean' ? s.requireMention : true,
+          visionEnabled: Boolean(s.visionEnabled === true),
+          visionProvider: typeof s.visionProvider === 'string' ? s.visionProvider : '',
+          visionModel: typeof s.visionModel === 'string' ? s.visionModel : '',
+          preset: typeof s.preset === 'string' ? s.preset : '',
+          groupMode: typeof s.groupMode === 'string' ? s.groupMode : '',
+          c2cMode: typeof s.c2cMode === 'string' ? s.c2cMode : '',
+        }
+      }
+    }
+  } catch { /* 降级读 loader config */ }
+  const { entry } = findQqEntry(ctx)
+  if (entry === null || entry === undefined) return null
+  const cfg = entryConfig(entry)
+  const vision = cfg.vision && typeof cfg.vision === 'object' ? cfg.vision : {}
+  const access = cfg.access && typeof cfg.access === 'object' ? cfg.access : {}
+  return {
+    requireMention: typeof cfg.requireMention === 'boolean' ? cfg.requireMention : true,
+    visionEnabled: vision.enabled === true,
+    visionProvider: typeof vision.provider === 'string' ? vision.provider : '',
+    visionModel: typeof vision.model === 'string' ? vision.model : '',
+    preset: typeof cfg.preset === 'string' ? cfg.preset : '',
+    groupMode: typeof access.groupMode === 'string' ? access.groupMode : '',
+    c2cMode: typeof access.c2cMode === 'string' ? access.c2cMode : '',
+  }
+}
+
+/**
  * 设置页 / 接口用的 QQ 状态。
  *
  * `installed` = 本进程的 Loader 里有 QQ 网关这一行；`running` = 该行已激活。
  * 两者都为 false 时界面直接说「这台 DSH 没加载 QQ 网关」，而不是让用户猜。
  */
-export function qqStatus(ctx) {
+export function qqStatus(ctx, roster = null) {
   const { entry, loader } = findQqEntry(ctx)
   const prefs = readQqPrefs()
   const bindings = readBindings()
   const config = entryConfig(entry)
   const peers = listQqPeers(prefs)
+  const savedDefaultPreset = readCompanionPreset().agentPreset
   // 绑定过但 prefs 里没有 key 的（手写记录/被网关覆盖）：也列出来，别让绑定凭空消失
   for (const binding of bindings) {
     if (peers.some((p) => p.key === binding.peerKey)) continue
@@ -702,6 +795,14 @@ export function qqStatus(ctx) {
     const binding = bindings.find((b) => b.peerKey === peer.key)
     peer.binding = binding !== undefined ? binding : null
     peer.boundSessionId = binding !== undefined && typeof binding.sessionId === 'string' ? binding.sessionId : null
+    const override = chatPresetOf(peer.key) || (typeof prefs.presets[peer.key] === 'string' ? prefs.presets[peer.key].trim() : '')
+    peer.agentPreset = override
+    const overrideUsable = override !== '' && (!roster || roster.supported !== true || (Array.isArray(roster.presets) && roster.presets.some((p) => p.id === override && !p.broken)))
+    peer.effectiveAgentPreset = overrideUsable
+      ? override
+      : resolveEffectivePeerPreset(peer.key, roster, savedDefaultPreset)
+    const activeSid = peer.boundSessionId || peer.sessionId || ''
+    peer.sessionAgentPreset = sessionPresetOf(ctx, activeSid)
   }
   return {
     installed: entry !== null && entry !== undefined,
@@ -712,6 +813,7 @@ export function qqStatus(ctx) {
     appId: typeof config.appId === 'string' && config.appId !== '' ? config.appId : (peers.length > 0 ? peers[0].appId : ''),
     gatewayCwd: typeof config.cwd === 'string' ? config.cwd : '',
     prefsPath: qqPrefsPath(),
+    configSummary: qqBotConfigSummary(ctx),
     memory: {
       sessionsPath: qqMemoryPath(),
       current: readQqMemoryCurrent(),
@@ -814,13 +916,72 @@ export async function restartQqGateway(ctx) {
 }
 
 /**
- * 先停网关、再写 prefs、最后重新起网关。
- *
- * 顺序很关键：PrefsStore 在内存里持有整张 sessionIds 表，任何一次 `write()`
- * （切模型、/new 等）都会用内存值覆盖磁盘。先把网关停掉，就不会出现
- * 「刚写进去的绑定被旧实例覆盖」的竞态。
+ * 只更新本地绑定记录（qq-bindings.json），不碰 model-prefs.json（由运行中网关 switchSession 自己落盘）。
+ */
+function recordBindingWithoutPrefs(options, previousSessionId) {
+  const peerKey = String(options.peerKey || '')
+  const sessionId = String(options.sessionId || '')
+  const info = parsePeerKey(peerKey)
+  if (info === null) throw new Error(`非法的 QQ peer key：${peerKey}`)
+  if (sessionId === '') throw new Error('缺少 sessionId')
+  const bindings = readBindings()
+  let record = bindings.find((b) => b.peerKey === peerKey)
+  if (record === undefined) {
+    record = {
+      peerKey,
+      appId: info.appId,
+      scope: info.scope,
+      peerId: info.peerId,
+      originalSessionId: previousSessionId,
+      sessionId,
+      cwd: typeof options.cwd === 'string' ? options.cwd : '',
+      boundAt: new Date().toISOString(),
+    }
+    bindings.push(record)
+  } else {
+    record.sessionId = sessionId
+    record.appId = info.appId
+    record.scope = info.scope
+    record.peerId = info.peerId
+    if (typeof options.cwd === 'string' && options.cwd !== '') record.cwd = options.cwd
+    record.boundAt = new Date().toISOString()
+  }
+  writeBindings(bindings)
+  return { record, previousSessionId, sessionIds: readQqPrefs().sessionIds }
+}
+
+/**
+ * 绑定 QQ peer 到指定会话：
+ *   1. 优先走补丁 v9 的 companionQq.switchSession(peerKey, sessionId) —— 零断连切会话并由 PrefsStore 原子落盘；
+ *   2. 老版补丁没有 switchSession 时：先停网关、写 prefs、最后重新起网关，避免内存 PrefsStore 覆写磁盘。
  */
 export async function bindQqPeer(ctx, options) {
+  const peerKey = String(options.peerKey || '')
+  const sessionId = String(options.sessionId || '')
+  if (parsePeerKey(peerKey) === null) throw new Error(`非法的 QQ peer key：${peerKey}`)
+  if (sessionId === '') throw new Error('缺少 sessionId')
+
+  try {
+    const qq = serviceOf(ctx, 'companionQq')
+    if (qq && typeof qq.switchSession === 'function') {
+      const prevPrefs = readQqPrefs().sessionIds
+      const prevPeer = readQqPeers()[peerKey]
+      const previousSessionId = (typeof prevPrefs[peerKey] === 'string' && prevPrefs[peerKey] !== '')
+        ? prevPrefs[peerKey]
+        : (prevPeer && typeof prevPeer.current === 'string' && prevPeer.current !== '' ? prevPeer.current : null)
+      const switched = await qq.switchSession(peerKey, sessionId)
+      if (switched && switched.ok) {
+        const applied = recordBindingWithoutPrefs(options, previousSessionId)
+        setQqPeerCurrent(peerKey, sessionId)
+        recordQqMemorySessions([sessionId, previousSessionId].filter((id) => typeof id === 'string' && id !== ''), sessionId, peerKey)
+        return {
+          ...applied,
+          reload: { ok: true, code: 'ok', via: 'switchSession', message: 'QQ 网关已无断连切换到目标会话。' },
+        }
+      }
+    }
+  } catch { /* 老版补丁或热切失败，回退到停/写/启 */ }
+
   const { entry } = findQqEntry(ctx)
   await stopGatewayEntry(entry)
   const applied = applyBinding(options)
