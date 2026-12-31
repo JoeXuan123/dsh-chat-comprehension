@@ -66,6 +66,7 @@ import {
   readCompanionPreset,
   resolveEffectiveDefaultPreset,
   resolveEffectivePeerPreset,
+  resolveFallbackPreset,
   saveChatPreset,
   sessionPresetOf,
 } from './chat-presets.js'
@@ -885,9 +886,12 @@ export function apply(ctx) {
           return sendJson(res, 200, {
             enabled: config.chatPersonaEnabled !== false,
             modelEnabled: config.chatModelEnabled !== false,
-            defaultPreset: DEFAULT_QQ_PRESET,
+            dshVersion: roster.dshVersion || '',
+            presetEra: roster.presetEra || '',
+            defaultPreset: resolveFallbackPreset(roster),
             savedDefaultPreset,
             effectiveDefaultPreset: resolveEffectiveDefaultPreset(roster, savedDefaultPreset),
+            unavailable: roster.unavailable || {},
             presets: roster.presets,
             chats: enrichChatRows(ctx, roster, savedDefaultPreset),
             models: listChatModels(),
@@ -938,7 +942,13 @@ export function apply(ctx) {
           const roster = await listDshPresets(ctx)
           if (wanted !== '' && roster.supported) {
             const found = roster.presets.find((p) => p.id === wanted)
-            if (!found) throw Object.assign(new Error(`DSH 里没有模式：${wanted}`), { status: 400 })
+            if (!found) {
+              if (roster.unavailable && Object.hasOwn(roster.unavailable, wanted)) {
+                const name = roster.unavailable[wanted]?.label || wanted
+                throw Object.assign(new Error(`模式「${name}」在当前 DSH 版本默认隐藏，如需使用请先在 DSH「设置 → 会话模式 → 高级设置」中开启`), { status: 400 })
+              }
+              throw Object.assign(new Error(`DSH 里没有模式：${wanted}`), { status: 400 })
+            }
             if (found.broken) throw Object.assign(new Error(`模式 ${wanted} 加载失败：${found.broken}`), { status: 400 })
           }
           const saved = saveChatPreset(peerKey, wanted)
@@ -970,7 +980,13 @@ export function apply(ctx) {
             }
             if (roster.supported) {
               const found = roster.presets.find((p) => p.id === requestedPreset)
-              if (!found) throw Object.assign(new Error(`DSH 里没有模式：${requestedPreset}`), { status: 400 })
+              if (!found) {
+                if (roster.unavailable && Object.hasOwn(roster.unavailable, requestedPreset)) {
+                  const name = roster.unavailable[requestedPreset]?.label || requestedPreset
+                  throw Object.assign(new Error(`模式「${name}」在当前 DSH 版本默认隐藏，如需使用请先在 DSH「设置 → 会话模式 → 高级设置」中开启`), { status: 400 })
+                }
+                throw Object.assign(new Error(`DSH 里没有模式：${requestedPreset}`), { status: 400 })
+              }
               if (found.broken) throw Object.assign(new Error(`模式 ${requestedPreset} 加载失败：${found.broken}`), { status: 400 })
             }
             targetPreset = requestedPreset

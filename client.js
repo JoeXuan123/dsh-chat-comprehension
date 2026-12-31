@@ -1244,7 +1244,7 @@ window.__ModuleLoader__.load({
     }
 
     /** B站 页里的「QQ 分享视频」卡片：分镜插件、yt-dlp、高清登录开关、最近一张卡片。 */
-    /** DSH 对话模式（agentPreset）内置名称兜底与工具函数 */
+    /** DSH 对话模式（agentPreset）按版本自适应的名称兜底与工具函数 */
     const BUILTIN_PRESET_LABELS = {
       standard: '标准模式',
       chat: '聊天模式',
@@ -1253,11 +1253,37 @@ window.__ModuleLoader__.load({
       cordis: '创造模式',
       blank: '空白',
     }
-    const FALLBACK_PRESETS = [
+    const BUILTIN_PRESET_LABELS_V041 = {
+      ptc: '智能体模式',
+      chat: '聊天模式',
+      standard: '传统模式',
+      minimal: '极简模式',
+      blank: '空白',
+    }
+    const FALLBACK_PRESETS_LEGACY = [
       { id: 'chat', label: '聊天模式', description: '日常对话与聊天陪伴模式（默认）', order: 2, builtin: true },
       { id: 'standard', label: '标准模式', description: '完整对话模式，包含表情包、B站、看视频等工具', order: 1, builtin: true },
       { id: 'blank', label: '空白', description: '没有任何系统提示词、工具、技能或运行上下文的空白对话模式。', order: 6, builtin: false },
     ]
+    const FALLBACK_PRESETS_V041 = [
+      { id: 'ptc', label: '智能体模式', description: '编写代码、撰写文档、分析数据。开启「自动电脑操作」后，智能体还可以操作你授权的应用。', order: 1, builtin: true },
+      { id: 'blank', label: '空白', description: '没有任何系统提示词、工具、技能或运行上下文的空白对话模式。', order: 6, builtin: false },
+    ]
+    function isDshVersionAtLeast041(raw) {
+      const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(raw || '').trim())
+      if (!m) return false
+      const major = Number(m[1])
+      const minor = Number(m[2])
+      const patch = Number(m[3])
+      return major > 0 || minor > 4 || (minor === 4 && patch >= 1)
+    }
+    function detectPresetEra(presetsInfo) {
+      if (presetsInfo && typeof presetsInfo.presetEra === 'string' && presetsInfo.presetEra) {
+        return presetsInfo.presetEra
+      }
+      if (presetsInfo && isDshVersionAtLeast041(presetsInfo.dshVersion)) return 'v041+'
+      return 'v030-040'
+    }
     function isQqbotV056OrLater(patch) {
       if (!patch || !patch.found) return false
       if (typeof patch.isV056OrLater === 'boolean') return patch.isV056OrLater
@@ -1287,7 +1313,7 @@ window.__ModuleLoader__.load({
       if (presetsInfo && Array.isArray(presetsInfo.presets) && presetsInfo.presets.length > 0) {
         return presetsInfo.presets
       }
-      return FALLBACK_PRESETS
+      return detectPresetEra(presetsInfo) === 'v041+' ? FALLBACK_PRESETS_V041 : FALLBACK_PRESETS_LEGACY
     }
     function formatPresetLabel(id, presetsInfo) {
       const key = String(id || '').trim()
@@ -1295,14 +1321,23 @@ window.__ModuleLoader__.load({
       const list = presetsInfo && Array.isArray(presetsInfo.presets) ? presetsInfo.presets : []
       const hit = list.find((p) => p && p.id === key)
       if (hit && (hit.label || hit.name)) return String(hit.label || hit.name)
-      return BUILTIN_PRESET_LABELS[key] || key
+      const unavail = presetsInfo && presetsInfo.unavailable && typeof presetsInfo.unavailable === 'object'
+        ? presetsInfo.unavailable[key]
+        : null
+      if (unavail && (unavail.label || unavail.name)) return String(unavail.label || unavail.name)
+      const dict = detectPresetEra(presetsInfo) === 'v041+' ? BUILTIN_PRESET_LABELS_V041 : BUILTIN_PRESET_LABELS
+      return dict[key] || BUILTIN_PRESET_LABELS[key] || key
     }
     function formatPresetDesc(id, presetsInfo) {
       const key = String(id || '').trim()
       if (!key) return ''
       const list = resolvePresetsList(presetsInfo)
       const hit = list.find((p) => p && p.id === key)
-      return (hit && hit.description) ? String(hit.description) : ''
+      if (hit && hit.description) return String(hit.description)
+      const unavail = presetsInfo && presetsInfo.unavailable && typeof presetsInfo.unavailable === 'object'
+        ? presetsInfo.unavailable[key]
+        : null
+      return (unavail && unavail.description) ? String(unavail.description) : ''
     }
     function renderPresetOptions(presetsInfo, currentValue, { includeInherit, inheritLabel } = {}) {
       const list = resolvePresetsList(presetsInfo)
@@ -1314,11 +1349,16 @@ window.__ModuleLoader__.load({
       for (const p of list) {
         if (!p || !p.id) continue
         const broken = Boolean(p.broken)
-        const title = String(p.label || p.name || BUILTIN_PRESET_LABELS[p.id] || p.id)
+        const title = String(p.label || p.name || formatPresetLabel(p.id, presetsInfo))
         opts.push(h('option', { key: p.id, value: p.id, disabled: broken }, title + (broken ? '（不可用）' : '')))
       }
       if (cur && !list.some((p) => p && p.id === cur)) {
-        opts.push(h('option', { key: '__orphan_' + cur, value: cur }, (BUILTIN_PRESET_LABELS[cur] || cur) + '（未安装）'))
+        const isHiddenInDsh = Boolean(
+          presetsInfo && presetsInfo.unavailable && typeof presetsInfo.unavailable === 'object'
+          && Object.prototype.hasOwnProperty.call(presetsInfo.unavailable, cur),
+        )
+        const suffix = isHiddenInDsh ? '（当前 DSH 未开启）' : '（未安装）'
+        opts.push(h('option', { key: '__orphan_' + cur, value: cur }, formatPresetLabel(cur, presetsInfo) + suffix))
       }
       return opts
     }
@@ -1393,9 +1433,11 @@ window.__ModuleLoader__.load({
           '当前：' + (saved && saved.provider ? saved.provider + ' / ' + saved.model : '（跟随 DSH 默认）')))
     }
 
-    /** QQ 默认模式（DSH agentPreset）：默认聊天模式，只作用于 QQ 新建对话，不动网页全局默认。 */
+    /** QQ 默认模式（DSH agentPreset）：按当前 DSH 版本自动适配默认模式，只作用于 QQ 新建对话，不动网页全局默认。 */
     function GlobalPresetCard({ presetsInfo, saved, effective, fallback, busy, onSave, onRefresh }) {
-      const fb = fallback || 'chat'
+      const era = detectPresetEra(presetsInfo)
+      const dshVer = String((presetsInfo && presetsInfo.dshVersion) || '').trim()
+      const fb = fallback || (era === 'v041+' ? 'ptc' : 'chat')
       const eff = effective || fb
       const effLabel = formatPresetLabel(eff, presetsInfo)
       const list = presetsInfo && Array.isArray(presetsInfo.presets) ? presetsInfo.presets : []
@@ -1405,10 +1447,26 @@ window.__ModuleLoader__.load({
         : (hasUsableFallback ? fb : ((presetsInfo && presetsInfo.hostDefaultPreset) || eff))
       const defaultLabel = formatPresetLabel(defaultTarget, presetsInfo)
       const desc = formatPresetDesc(eff, presetsInfo)
+      const savedHidden = Boolean(
+        saved && list.length > 0 && !list.some((p) => p && p.id === saved)
+        && presetsInfo && presetsInfo.unavailable && Object.prototype.hasOwnProperty.call(presetsInfo.unavailable, saved),
+      )
+      const eraHint = era === 'v041+'
+        ? ('已识别 DSH ' + (dshVer || '0.4.1+') + '：该版本默认提供「智能体模式」与内置「空白」模式'
+          + (presetsInfo && (presetsInfo.chatEnabled === false || presetsInfo.legacyEnabled === false)
+            ? '；如需「聊天模式」或「传统模式」，可在 DSH「设置 → 会话模式 → 高级设置」中按需开启。'
+            : '。')
+          + '下方每个私聊 / 群聊都可单独指定。')
+        : (era === 'v02x'
+          ? ('已识别 DSH ' + (dshVer || '0.2.x') + '：该版本未内置聊天模式，默认跟随「' + defaultLabel + '」，同时可选内置「空白」模式。下方每个私聊 / 群聊都可单独指定。')
+          : ((dshVer ? '已识别 DSH ' + dshVer + ' · ' : '')
+            + '常用模式：聊天模式（默认，适合日常对话与人格陪伴）、标准模式（全套工具，如表情包 / B站 / 看视频）、空白（无系统提示词、无工具与运行上下文）。下方每个私聊 / 群聊都可单独指定。'))
       return h(Card, {
         title: 'QQ 默认模式（DSH 模式）',
-        sub: 'QQ 私聊 / 群聊新建对话时默认使用的 DSH 模式（默认聊天模式）；不会改动网页里其他对话的默认模式',
-        actions: h(Btn, { icon: 'refresh', kind: 'ghost', onClick: onRefresh }, '刷新'),
+        sub: 'QQ 私聊 / 群聊新建对话时默认使用的 DSH 模式（当前版本默认：' + defaultLabel + '）；不会改动网页里其他对话的默认模式',
+        actions: h('div', { className: 'dc-row', style: { gap: '6px' } },
+          dshVer ? h(Badge, { tone: 'neutral' }, 'DSH ' + dshVer) : null,
+          h(Btn, { icon: 'refresh', kind: 'ghost', onClick: onRefresh }, '刷新')),
       },
         h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-global-preset' }, 'QQ 新建对话默认模式'),
         h('select', {
@@ -1423,10 +1481,11 @@ window.__ModuleLoader__.load({
         })),
         saved ? h('div', { className: 'dc-row', style: { marginTop: '10px' } },
           h(Btn, { icon: 'refresh', disabled: Boolean(busy['global-preset']), onClick: () => onSave('') }, '恢复默认（' + defaultLabel + '）')) : null,
+        savedHidden ? h('div', { className: 'dc-note', style: { marginTop: '8px' } },
+          '先前保存的「' + formatPresetLabel(saved, presetsInfo) + '」在当前 DSH 版本未开启，实际已自动回落为「' + effLabel + '」；可点上方「恢复默认」或在 DSH「设置 → 会话模式 → 高级设置」中开启该模式。') : null,
         h('div', { className: 'dc-note', style: { marginTop: '8px' } },
           '当前生效：' + effLabel + (desc ? ' — ' + desc : '')),
-        h('div', { className: 'dc-note', style: { marginTop: '6px' } },
-          '常用模式：聊天模式（默认，适合日常对话与人格陪伴）、标准模式（全套工具，如表情包 / B站 / 看视频）、空白（无系统提示词、无工具与运行上下文）。下方每个私聊 / 群聊都可单独指定。'))
+        h('div', { className: 'dc-note', style: { marginTop: '6px' } }, eraHint))
     }
 
     /** 模型能力：每个模型能输入什么（文字 / 图片）；改了写回 DSH 的模型配置，DSH 看图前就按它判断。 */
@@ -1470,7 +1529,7 @@ window.__ModuleLoader__.load({
       const providerModels = (modelsInfo && modelsInfo.models) ? modelsInfo.models : (data && data.providerModels ? data.providerModels : {})
       const modelOf = (peerKey) => models.find((m) => m.peerKey === peerKey) || {}
       const labelFor = (c) => (c.scope === 'group' ? '群聊' : '私聊') + ' · ' + String(c.peerId || '').slice(-8)
-      const defPreset = effectiveDefaultPreset || 'chat'
+      const defPreset = effectiveDefaultPreset || (detectPresetEra(presetsInfo) === 'v041+' ? 'ptc' : 'chat')
       const defPresetLabel = formatPresetLabel(defPreset, presetsInfo)
       return h(Card, {
         title: 'QQ 会话设置（人格 / 工作区 / 模式 / 模型）',
@@ -1724,24 +1783,47 @@ window.__ModuleLoader__.load({
 
       cwdRef.current = cwd
 
-      // QQ 默认 DSH 对话模式（优先 /api/companion/presets，兜底 /api/companion/state.defaultPreset，最终默认 chat）
+      // QQ 默认 DSH 对话模式（优先 /api/companion/presets，兜底 /api/companion/state.defaultPreset，按 DSH 版本自动选择）
+      const effectivePresetsInfo = useMemo(() => {
+        const dshVersion = String(
+          (presetsInfo && presetsInfo.dshVersion)
+          || (mem && mem.dshVersion)
+          || (mem && mem.defaultPreset && mem.defaultPreset.dshVersion)
+          || '',
+        ).trim()
+        const presetEra = String(
+          (presetsInfo && presetsInfo.presetEra)
+          || (mem && mem.presetEra)
+          || (mem && mem.defaultPreset && mem.defaultPreset.presetEra)
+          || '',
+        ).trim()
+        if (presetsInfo) {
+          return {
+            ...presetsInfo,
+            ...(dshVersion ? { dshVersion } : {}),
+            ...(presetEra ? { presetEra } : {}),
+          }
+        }
+        return (dshVersion || presetEra) ? { dshVersion, presetEra } : null
+      }, [presetsInfo, mem])
+      const eraFallbackPreset = detectPresetEra(effectivePresetsInfo) === 'v041+' ? 'ptc' : 'chat'
       const fallbackDefaultPreset = String(
-        (presetsInfo && presetsInfo.defaultPreset)
+        (effectivePresetsInfo && effectivePresetsInfo.defaultPreset)
         || (mem && mem.defaultPreset && mem.defaultPreset.fallback)
-        || 'chat',
-      ).trim() || 'chat'
+        || eraFallbackPreset,
+      ).trim() || eraFallbackPreset
       const savedDefaultPreset = String(
-        (presetsInfo && typeof presetsInfo.savedDefaultPreset === 'string')
-          ? presetsInfo.savedDefaultPreset
+        (effectivePresetsInfo && typeof effectivePresetsInfo.savedDefaultPreset === 'string')
+          ? effectivePresetsInfo.savedDefaultPreset
           : ((mem && mem.defaultPreset && typeof mem.defaultPreset.saved === 'string') ? mem.defaultPreset.saved : ''),
       ).trim()
       const effectiveDefaultPreset = String(
-        (presetsInfo && presetsInfo.effectiveDefaultPreset)
+        (effectivePresetsInfo && effectivePresetsInfo.effectiveDefaultPreset)
         || (mem && mem.defaultPreset && mem.defaultPreset.effective)
         || savedDefaultPreset
         || fallbackDefaultPreset
-        || 'chat',
-      ).trim() || 'chat'
+        || eraFallbackPreset,
+      ).trim() || eraFallbackPreset
 
       const stopAudio = useCallback(() => {
         const audio = audioRef.current
@@ -2046,23 +2128,23 @@ window.__ModuleLoader__.load({
           const val = String(nextPreset || '').trim()
           const r = await post(CC + '/preset', { agentPreset: val })
           if (r && r.ok) {
-            const eff = r.effectiveDefaultPreset || val || fallbackDefaultPreset || 'chat'
-            const label = formatPresetLabel(eff, presetsInfo)
+            const eff = r.effectiveDefaultPreset || val || fallbackDefaultPreset || eraFallbackPreset
+            const label = formatPresetLabel(eff, effectivePresetsInfo)
             say(val ? 'QQ 默认模式已保存为「' + label + '」（新建 QQ 对话时生效）' : '已恢复 QQ 默认模式为「' + label + '」', 'ok')
           } else {
             say('保存失败：' + String((r && r.error) || '未知'), 'err')
           }
           await Promise.all([loadPresets(), loadChats(), load()])
         } catch (error) { say('保存失败：' + errText(error), 'err') }
-      }), [runBusy, fallbackDefaultPreset, presetsInfo, loadPresets, loadChats, load, say])
+      }), [runBusy, fallbackDefaultPreset, eraFallbackPreset, effectivePresetsInfo, loadPresets, loadChats, load, say])
 
       const saveChatPreset = useCallback((peerKey, nextPreset) => runBusy('chatp-' + peerKey, async () => {
         try {
           const val = String(nextPreset || '').trim()
           const r = await post(AG + '/chats/preset', { peerKey, agentPreset: val })
           if (r && r.ok) {
-            const eff = r.effectiveAgentPreset || val || effectiveDefaultPreset || 'chat'
-            const label = formatPresetLabel(eff, presetsInfo)
+            const eff = r.effectiveAgentPreset || val || effectiveDefaultPreset || eraFallbackPreset
+            const label = formatPresetLabel(eff, effectivePresetsInfo)
             say(val ? '这个 QQ 会话的新对话模式已设为「' + label + '」（新建对话或发 /new 时生效）' : '已恢复跟随 QQ 默认模式（' + label + '）', 'ok')
             setBindPresetByPeer((prev) => {
               if (!prev || !(peerKey in prev)) return prev
@@ -2075,13 +2157,13 @@ window.__ModuleLoader__.load({
           }
           await Promise.all([loadChats(), load()])
         } catch (error) { say('保存失败：' + errText(error), 'err') }
-      }), [runBusy, effectiveDefaultPreset, presetsInfo, loadChats, load, say])
+      }), [runBusy, effectiveDefaultPreset, eraFallbackPreset, effectivePresetsInfo, loadChats, load, say])
 
       const createQqSession = useCallback((peerKey, agentPreset, peerCwd) => {
         if (!peerKey) { say('先选一个 QQ 聊天（私聊 / 群聊）', 'err'); return undefined }
         return runBusy('chat-new-' + peerKey, async () => {
           try {
-            const chosen = String(agentPreset || '').trim() || effectiveDefaultPreset || 'chat'
+            const chosen = String(agentPreset || '').trim() || effectiveDefaultPreset || eraFallbackPreset
             const payload = {
               peerKey,
               agentPreset: chosen,
@@ -2090,7 +2172,7 @@ window.__ModuleLoader__.load({
             const r = await post(AG + '/chats/new-session', payload)
             if (r && r.ok && r.sessionId) {
               const actual = r.agentPreset || chosen
-              const label = formatPresetLabel(actual, presetsInfo)
+              const label = formatPresetLabel(actual, effectivePresetsInfo)
               setSelectedChat(r.sessionId)
               const detail = r.reloadDetail && typeof r.reloadDetail === 'object' ? r.reloadDetail : null
               if (r.reload === false && detail && detail.message) {
@@ -2106,7 +2188,7 @@ window.__ModuleLoader__.load({
             }
           } catch (error) { say('新建失败：' + errText(error), 'err') }
         })
-      }, [runBusy, effectiveDefaultPreset, presetsInfo, load, loadChats, say])
+      }, [runBusy, effectiveDefaultPreset, eraFallbackPreset, effectivePresetsInfo, load, loadChats, say])
 
       const saveChatModel = useCallback((peerKey, fallbackSel) => runBusy('chatm-' + peerKey, async () => {
         try {
@@ -2388,7 +2470,7 @@ window.__ModuleLoader__.load({
       const newChat = useCallback((chosenPreset) => runBusy('chat', async () => {
         const nav = service('uiWorkspace')
         const workspaces = service('workspaces')
-        const preset = String((typeof chosenPreset === 'string' && chosenPreset) ? chosenPreset : (newChatPreset || effectiveDefaultPreset || 'chat')).trim()
+        const preset = String((typeof chosenPreset === 'string' && chosenPreset) ? chosenPreset : (newChatPreset || effectiveDefaultPreset || eraFallbackPreset)).trim()
         try {
           let id = workspaceId
           if (!id && cwd && workspaces && typeof workspaces.create === 'function') {
@@ -2423,10 +2505,10 @@ window.__ModuleLoader__.load({
               try { nav.openSession(sid) } catch { /* ignore */ }
             }
           }
-          say('已按「' + formatPresetLabel(createdPreset, presetsInfo) + '」在这个项目里新建一个对话', 'ok')
+          say('已按「' + formatPresetLabel(createdPreset, effectivePresetsInfo) + '」在这个项目里新建一个对话', 'ok')
           await load()
         } catch (error) { say('新建失败：' + errText(error), 'err') }
-      }), [runBusy, cwd, workspaceId, newChatPreset, effectiveDefaultPreset, presetsInfo, load, say])
+      }), [runBusy, cwd, workspaceId, newChatPreset, effectiveDefaultPreset, eraFallbackPreset, effectivePresetsInfo, load, say])
 
       const openChat = useCallback((id) => {
         const nav = service('uiWorkspace')
@@ -3213,10 +3295,10 @@ window.__ModuleLoader__.load({
       const bindPeerPresetDefault = String(
         (bindPeerInfo && (bindPeerInfo.effectiveAgentPreset || bindPeerInfo.agentPreset))
         || effectiveDefaultPreset
-        || 'chat',
-      ).trim() || 'chat'
-      const bindPresetValue = String((bindPeerKey && bindPresetByPeer[bindPeerKey]) || bindPeerPresetDefault).trim() || 'chat'
-      const newChatPresetValue = String(newChatPreset || effectiveDefaultPreset || 'chat').trim() || 'chat'
+        || eraFallbackPreset,
+      ).trim() || eraFallbackPreset
+      const bindPresetValue = String((bindPeerKey && bindPresetByPeer[bindPeerKey]) || bindPeerPresetDefault).trim() || eraFallbackPreset
+      const newChatPresetValue = String(newChatPreset || effectiveDefaultPreset || eraFallbackPreset).trim() || eraFallbackPreset
       const memInfo = mem && mem.memory ? mem.memory : null
       const biliCfg = bili && bili.config ? bili.config : {}
       const biliReady = Boolean(bili)
@@ -3432,7 +3514,7 @@ window.__ModuleLoader__.load({
                 onPick: setGlobalPick, onSave: saveGlobalModel, onClear: clearGlobalModel,
               }),
               h(GlobalPresetCard, {
-                presetsInfo,
+                presetsInfo: effectivePresetsInfo,
                 saved: savedDefaultPreset,
                 effective: effectiveDefaultPreset,
                 fallback: fallbackDefaultPreset,
@@ -3455,7 +3537,7 @@ window.__ModuleLoader__.load({
                   qqPeers.map((p) => h('option', { key: p.key, value: p.key },
                     peerLabel(p) + (p.boundSessionId ? '（已接到对话）' : '')))),
                 h('div', { style: { marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--cy-line)' } },
-                  h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-bind-preset' }, '为这个 QQ 聊天新建对话并绑定（私聊 / 群聊可选任意 DSH 模式）'),
+                  h('label', { className: 'dc-label', style: { marginTop: 0 }, htmlFor: 'dc-bind-preset' }, '为这个 QQ 聊天新建对话并绑定（私聊 / 群聊可选当前 DSH 版本支持的模式）'),
                   h('div', { className: 'dc-row' },
                     h('select', {
                       id: 'dc-bind-preset',
@@ -3466,15 +3548,15 @@ window.__ModuleLoader__.load({
                         const val = e.target.value
                         setBindPresetByPeer((prev) => ({ ...prev, [bindPeerKey]: val }))
                       },
-                    }, renderPresetOptions(presetsInfo, bindPresetValue)),
+                    }, renderPresetOptions(effectivePresetsInfo, bindPresetValue)),
                     h(Btn, {
                       icon: 'spark', kind: 'primary',
                       disabled: Boolean(busy['chat-new-' + bindPeerKey]) || !bindPeerKey,
                       onClick: () => createQqSession(bindPeerKey, bindPresetValue),
                     }, busy['chat-new-' + bindPeerKey] ? '新建中…' : '按所选模式新建对话并绑定')),
                   h('div', { className: 'dc-note', style: { marginTop: '6px' } },
-                    (formatPresetDesc(bindPresetValue, presetsInfo) ? formatPresetDesc(bindPresetValue, presetsInfo) + ' ' : '')
-                    + '默认「' + formatPresetLabel(effectiveDefaultPreset, presetsInfo) + '」；新建后会立刻绑定到当前选中的 QQ 私聊 / 群聊。')),
+                    (formatPresetDesc(bindPresetValue, effectivePresetsInfo) ? formatPresetDesc(bindPresetValue, effectivePresetsInfo) + ' ' : '')
+                    + '默认「' + formatPresetLabel(effectiveDefaultPreset, effectivePresetsInfo) + '」；新建后会立刻绑定到当前选中的 QQ 私聊 / 群聊。')),
                 h('div', { style: { marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--cy-line)' } },
                   h('div', { className: 'dc-note' },
                     '或绑定已有对话：' + (selectedTitle || '还没选') + ' · 要接到：' + (bindPeerInfo ? peerLabel(bindPeerInfo) : '—')),
@@ -3490,9 +3572,9 @@ window.__ModuleLoader__.load({
                   return h('div', { key: p.key, className: 'dc-item' },
                     h('div', { className: 'dc-item-main' },
                       h('div', { className: 'dc-item-title' }, peerLabel(p) + ' → ' + ((boundRow && boundRow.title) || p.boundSessionId)),
-                      h('div', { className: 'dc-item-sub' }, (p.scope === 'group' ? '群聊' : '私聊') + (modeId ? ' · 模式 ' + formatPresetLabel(modeId, presetsInfo) : ''))),
+                      h('div', { className: 'dc-item-sub' }, (p.scope === 'group' ? '群聊' : '私聊') + (modeId ? ' · 模式 ' + formatPresetLabel(modeId, effectivePresetsInfo) : ''))),
                     h('div', { className: 'dc-row', style: { gap: '6px' } },
-                      modeId ? h(Badge, null, formatPresetLabel(modeId, presetsInfo)) : null,
+                      modeId ? h(Badge, null, formatPresetLabel(modeId, effectivePresetsInfo)) : null,
                       h(Badge, { tone: p.scope === 'group' ? 'warn' : 'ok' }, p.scope === 'group' ? '群聊' : '私聊'),
                       h(Btn, { icon: 'open', kind: 'ghost', onClick: () => openChat(p.boundSessionId) }, '打开')))
                 })))
@@ -3501,7 +3583,7 @@ window.__ModuleLoader__.load({
               qqBindPanel),
             h(Card, {
               title: '对话',
-              sub: '这个项目下的窗口；默认只显示最近 3 个（新建时可选择 DSH 模式，默认聊天模式）',
+              sub: '这个项目下的窗口；默认只显示最近 3 个（新建时可选择 DSH 模式，默认' + formatPresetLabel(effectiveDefaultPreset, effectivePresetsInfo) + '）',
               actions: h('div', { className: 'dc-row' },
                 conversations.length > 3 ? h(Btn, { icon: 'refresh', onClick: () => setShowAllChats((v) => !v) }, showAllChats ? '收起' : '显示更多（+' + (conversations.length - 3) + '）') : null,
                 h('select', {
@@ -3512,7 +3594,7 @@ window.__ModuleLoader__.load({
                   value: newChatPresetValue,
                   disabled: Boolean(busy.chat),
                   onChange: (e) => setNewChatPreset(e.target.value),
-                }, renderPresetOptions(presetsInfo, newChatPresetValue)),
+                }, renderPresetOptions(effectivePresetsInfo, newChatPresetValue)),
                 h(Btn, { icon: 'spark', kind: 'primary', onClick: () => newChat(newChatPresetValue), disabled: busy.chat || cwd === '' }, busy.chat ? '新建中…' : '新建')),
             },
               conversations.length ? h('div', { className: 'dc-list' },
@@ -3532,14 +3614,14 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'dc-caret', 'data-open': expanded ? '' : undefined, 'aria-hidden': true }, '▸'),
                       h('div', { className: 'dc-item-main' },
                         h('div', { className: 'dc-item-title', title: c.title }, c.title),
-                        h('div', { className: 'dc-item-sub' }, fmtTime(c.updatedAt) + (c.running ? ' · 运行中' : '') + (chatMode ? ' · ' + formatPresetLabel(chatMode, presetsInfo) : '') + (isBound ? ' · QQ ' + (boundPeerOfChat.scope === 'group' ? '群聊' : '私聊') + '正在用' : ''))),
+                        h('div', { className: 'dc-item-sub' }, fmtTime(c.updatedAt) + (c.running ? ' · 运行中' : '') + (chatMode ? ' · ' + formatPresetLabel(chatMode, effectivePresetsInfo) : '') + (isBound ? ' · QQ ' + (boundPeerOfChat.scope === 'group' ? '群聊' : '私聊') + '正在用' : ''))),
                       h('div', { className: 'dc-row', style: { gap: '6px' } },
-                        chatMode ? h(Badge, null, formatPresetLabel(chatMode, presetsInfo)) : null,
+                        chatMode ? h(Badge, null, formatPresetLabel(chatMode, effectivePresetsInfo)) : null,
                         isBound ? h(Badge, { tone: boundPeerOfChat.scope === 'group' ? 'warn' : 'ok' }, 'QQ ' + (boundPeerOfChat.scope === 'group' ? '群聊' : '私聊')) : null)),
                     expanded ? h('div', { className: 'dc-block-body', id: 'dc-chat-' + c.id },
                       h('div', { className: 'dc-note', style: { wordBreak: 'break-all' } }, 'ID：' + c.id),
                       h('div', { className: 'dc-note', style: { wordBreak: 'break-all' } }, '目录：' + (c.cwd || '—')),
-                      chatMode ? h('div', { className: 'dc-note' }, '模式：' + formatPresetLabel(chatMode, presetsInfo) + '（' + chatMode + '）') : null,
+                      chatMode ? h('div', { className: 'dc-note' }, '模式：' + formatPresetLabel(chatMode, effectivePresetsInfo) + '（' + chatMode + '）') : null,
                       h('div', { className: 'dc-row', style: { marginTop: '4px' } },
                         h(Btn, { icon: 'open', onClick: (e) => { stop(e); openChat(c.id) } }, '打开'),
                         h(Btn, { icon: 'link', kind: 'primary', disabled: busy.qq || isBound, onClick: (e) => { stop(e); bindQqChat(c.id, bindPeerKey) } }, isBound ? '已接到 QQ' : '接到选中的 QQ 聊天'),
@@ -3550,7 +3632,7 @@ window.__ModuleLoader__.load({
                 ? h('div', { className: 'dc-note', style: { marginTop: '8px' } }, '还有 ' + (conversations.length - 3) + ' 个对话没显示；点「显示更多」展开。')
                 : null),
             h(ChatProfileCard, {
-              data: chatProfiles, modelsInfo, presetsInfo, effectiveDefaultPreset, busy, draft: chatDraft, modelSel: chatModelSel,
+              data: chatProfiles, modelsInfo, presetsInfo: effectivePresetsInfo, effectiveDefaultPreset, busy, draft: chatDraft, modelSel: chatModelSel,
               onDraft: (peerKey, text) => setChatDraft((prev) => ({ ...prev, [peerKey]: text })),
               onModel: (peerKey, patch) => setChatModelSel((prev) => {
                 const savedList = (chatProfiles && Array.isArray(chatProfiles.models)) ? chatProfiles.models : []
@@ -4239,9 +4321,9 @@ window.__ModuleLoader__.load({
             h(Card, { title: 'dsh-chat-comprehension', sub: '一站式陪伴套件 · 兼容 DSH 0.2 / 0.3 / 0.4+' },
               h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
                 '已内置五大引擎与「空白」对话模式：局部人格（dsh-agent-md）、B站 值班（dsh-bili-scroll）、QQ 专属记忆（dsh-world）、表情包（dsh-meme）、视频分镜（dsh-video-storyboard）与空白模式（blank）；', h('br'),
-                '支持 QQ 私聊 / 群聊按任意 DSH 模式新建对话（默认聊天模式）、本地语音 CUDA 自动匹配与托管（Qwen3-TTS / vLLM-Omni / CosyVoice / Fish-Speech / GPT-SoVITS）、双向本地 CUDA 语音 MCP 接口，以及可自定义外观参数。', h('br'),
+                '支持按当前 DSH 版本自动适配可选模式并新建 QQ 私聊 / 群聊对话（DSH 0.3–0.4.0 默认聊天模式，DSH 0.4.1+ 自动适配智能体模式与空白模式）、本地语音 CUDA 自动匹配与托管（Qwen3-TTS / vLLM-Omni / CosyVoice / Fish-Speech / GPT-SoVITS）、双向本地 CUDA 语音 MCP 接口，以及可自定义外观参数。', h('br'),
                 '各引擎许可与版权归各自作者所有；本插件以 MIT 发布。'),
-              h('div', { className: 'dc-row', style: { marginTop: '12px' } }, h(Badge, { tone: 'ok' }, mem && mem.version ? 'v' + mem.version : 'v0.6.2'), h(Badge, null, 'DSH 0.4+ 兼容'), h(Badge, null, '空白模式'), h(Badge, null, 'MCP'), h(Badge, null, 'MIT'))),
+              h('div', { className: 'dc-row', style: { marginTop: '12px' } }, h(Badge, { tone: 'ok' }, mem && mem.version ? 'v' + mem.version : 'v0.6.3'), mem && mem.dshVersion ? h(Badge, null, 'DSH ' + mem.dshVersion) : h(Badge, null, 'DSH 0.4+ 兼容'), h(Badge, null, '空白模式'), h(Badge, null, 'MCP'), h(Badge, null, 'MIT'))),
             h(Card, { title: '安装与快速上手', sub: '装一次就好' },
               h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
                 '安装本套件：', h('br'), h('code', null, 'dsh plugin --profile web add dsh-chat-comprehension'), h('br'),
