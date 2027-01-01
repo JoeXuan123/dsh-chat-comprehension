@@ -4323,7 +4323,7 @@ window.__ModuleLoader__.load({
                 '已内置五大引擎与「空白」对话模式：局部人格（dsh-agent-md）、B站 值班（dsh-bili-scroll）、QQ 专属记忆（dsh-world）、表情包（dsh-meme）、视频分镜（dsh-video-storyboard）与空白模式（blank）；', h('br'),
                 '支持按当前 DSH 版本自动适配可选模式并新建 QQ 私聊 / 群聊对话（DSH 0.3–0.4.0 默认聊天模式，DSH 0.4.1+ 自动适配智能体模式与空白模式）、本地语音 CUDA 自动匹配与托管（Qwen3-TTS / vLLM-Omni / CosyVoice / Fish-Speech / GPT-SoVITS）、双向本地 CUDA 语音 MCP 接口，以及可自定义外观参数。', h('br'),
                 '各引擎许可与版权归各自作者所有；本插件以 MIT 发布。'),
-              h('div', { className: 'dc-row', style: { marginTop: '12px' } }, h(Badge, { tone: 'ok' }, mem && mem.version ? 'v' + mem.version : 'v0.6.3'), mem && mem.dshVersion ? h(Badge, null, 'DSH ' + mem.dshVersion) : h(Badge, null, 'DSH 0.4+ 兼容'), h(Badge, null, '空白模式'), h(Badge, null, 'MCP'), h(Badge, null, 'MIT'))),
+              h('div', { className: 'dc-row', style: { marginTop: '12px' } }, h(Badge, { tone: 'ok' }, mem && mem.version ? 'v' + mem.version : 'v0.6.4'), mem && mem.dshVersion ? h(Badge, null, 'DSH ' + mem.dshVersion) : h(Badge, null, 'DSH 0.4+ 兼容'), h(Badge, null, '空白模式'), h(Badge, null, 'MCP'), h(Badge, null, 'MIT'))),
             h(Card, { title: '安装与快速上手', sub: '装一次就好' },
               h('div', { className: 'dc-note', style: { lineHeight: '1.9' } },
                 '安装本套件：', h('br'), h('code', null, 'dsh plugin --profile web add dsh-chat-comprehension'), h('br'),
